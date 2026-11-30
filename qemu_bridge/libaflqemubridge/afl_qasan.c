@@ -46,6 +46,7 @@ static int qasan_disabled = 0;
 
 void* __ag_high_shadow = HIGH_SHADOW_ADDR;
 void* __ag_low_shadow = LOW_SHADOW_ADDR;
+static uintptr_t __ag_shadow_offset = SHADOW_OFFSET;
 
 struct qasan_chunk {
     target_ulong start;
@@ -57,17 +58,92 @@ struct qasan_chunk {
 
 static struct qasan_chunk* qasan_chunks;
 
+static void* asan_giovese_mmap_exact(uintptr_t addr, size_t size, int prot,
+                                     int flags)
+{
+    void* p = mmap((void*)addr, size, prot, flags, -1, 0);
+    if (p == MAP_FAILED) {
+        return MAP_FAILED;
+    }
+    if (p != (void*)addr) {
+        munmap(p, size);
+        return MAP_FAILED;
+    }
+    return p;
+}
+
+static int asan_giovese_try_map_shadow(uintptr_t shadow_offset,
+                                       uintptr_t low_addr, size_t low_size,
+                                       uintptr_t gap_addr, size_t gap_size,
+                                       uintptr_t high_addr, size_t high_size,
+                                       int fixed_flag)
+{
+    int flags = MAP_PRIVATE | fixed_flag | MAP_NORESERVE | MAP_ANON;
+    void* hi = asan_giovese_mmap_exact(high_addr, high_size,
+                                       PROT_READ | PROT_WRITE, flags);
+    if (hi == MAP_FAILED) {
+        return 0;
+    }
+    void* lo = asan_giovese_mmap_exact(low_addr, low_size,
+                                       PROT_READ | PROT_WRITE, flags);
+    if (lo == MAP_FAILED) {
+        munmap(hi, high_size);
+        return 0;
+    }
+    void* gap = asan_giovese_mmap_exact(gap_addr, gap_size, PROT_NONE, flags);
+    if (gap == MAP_FAILED) {
+        munmap(lo, low_size);
+        munmap(hi, high_size);
+        return 0;
+    }
+#ifdef MADV_DONTDUMP
+    madvise(hi, high_size, MADV_DONTDUMP);
+    madvise(lo, low_size, MADV_DONTDUMP);
+#endif
+    __ag_high_shadow = hi;
+    __ag_low_shadow = lo;
+    __ag_shadow_offset = shadow_offset;
+    return 1;
+}
+
 void asan_giovese_init(void)
 {
-    assert(mmap(__ag_high_shadow, HIGH_SHADOW_SIZE, PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE | MAP_ANON, -1,
-                0) != MAP_FAILED);
-    assert(mmap(__ag_low_shadow, LOW_SHADOW_SIZE, PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE | MAP_ANON, -1,
-                0) != MAP_FAILED);
-    assert(mmap(GAP_SHADOW_ADDR, GAP_SHADOW_SIZE, PROT_NONE,
-                MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE | MAP_ANON, -1,
-                0) != MAP_FAILED);
+    if (asan_giovese_try_map_shadow(
+            SHADOW_OFFSET, (uintptr_t)LOW_SHADOW_ADDR, LOW_SHADOW_SIZE,
+            (uintptr_t)GAP_SHADOW_ADDR, GAP_SHADOW_SIZE,
+            (uintptr_t)HIGH_SHADOW_ADDR, HIGH_SHADOW_SIZE, MAP_FIXED)) {
+        return;
+    }
+
+#if UINTPTR_MAX > 0xffffffffULL
+    int stack_probe = 0;
+    uintptr_t sp = (uintptr_t)&stack_probe;
+#ifdef MAP_FIXED_NOREPLACE
+    int fallback_flag = MAP_FIXED_NOREPLACE;
+#else
+    int fallback_flag = MAP_FIXED;
+#endif
+    /* Fallback for 38-bit user VA (e.g. RISC-V Sv39: [0, 0x4000000000)) */
+    if (sp < (1ULL << 38) &&
+        asan_giovese_try_map_shadow(
+            0x0800000000ULL, 0x0800000000ULL, 0x0100000000ULL,
+            0x0900000000ULL, 0x0100000000ULL, 0x0a00000000ULL,
+            0x0600000000ULL, fallback_flag)) {
+        return;
+    }
+    /* Fallback for 39-bit user VA (e.g. ARM64 39-bit: [0, 0x8000000000)) */
+    if (sp < (1ULL << 39) &&
+        asan_giovese_try_map_shadow(
+            0x1000000000ULL, 0x1000000000ULL, 0x0200000000ULL,
+            0x1200000000ULL, 0x0200000000ULL, 0x1400000000ULL,
+            0x0c00000000ULL, fallback_flag)) {
+        return;
+    }
+#endif
+
+    fprintf(stderr,
+            "[AFL] QASan: failed to map shadow memory for host VA layout\n");
+    abort();
 }
 
 struct chunk_info* asan_giovese_alloc_search(target_ulong query)
@@ -123,13 +199,13 @@ int asan_giovese_guest_loadN(target_ulong addr, size_t n)
 
         if (n <= first_size) {
             uintptr_t h = QASAN_G2H(start);
-            int8_t* shadow_addr = (int8_t*)(h >> 3) + SHADOW_OFFSET;
+            int8_t* shadow_addr = (int8_t*)(h >> 3) + __ag_shadow_offset;
             int8_t k = *shadow_addr;
             return k != 0 && ((intptr_t)((h & 7) + n) > k);
         }
 
         uintptr_t h = QASAN_G2H(start);
-        int8_t* shadow_addr = (int8_t*)(h >> 3) + SHADOW_OFFSET;
+        int8_t* shadow_addr = (int8_t*)(h >> 3) + __ag_shadow_offset;
         int8_t k = *shadow_addr;
         if (k != 0 && ((intptr_t)((h & 7) + first_size) > k)) {
             return 1;
@@ -139,7 +215,7 @@ int asan_giovese_guest_loadN(target_ulong addr, size_t n)
 
     while (start < last_8) {
         uintptr_t h = QASAN_G2H(start);
-        int8_t* shadow_addr = (int8_t*)(h >> 3) + SHADOW_OFFSET;
+        int8_t* shadow_addr = (int8_t*)(h >> 3) + __ag_shadow_offset;
         if (*shadow_addr) {
             return 1;
         }
@@ -149,7 +225,7 @@ int asan_giovese_guest_loadN(target_ulong addr, size_t n)
     if (last_8 != end) {
         uintptr_t h = QASAN_G2H(start);
         size_t last_size = end - last_8;
-        int8_t* shadow_addr = (int8_t*)(h >> 3) + SHADOW_OFFSET;
+        int8_t* shadow_addr = (int8_t*)(h >> 3) + __ag_shadow_offset;
         int8_t k = *shadow_addr;
         return k != 0 && ((intptr_t)((h & 7) + last_size) > k);
     }
@@ -182,14 +258,14 @@ int asan_giovese_poison_guest_region(target_ulong addr, size_t n,
         }
 
         uintptr_t h = QASAN_G2H(start);
-        uint8_t* shadow_addr = (uint8_t*)(h >> 3) + SHADOW_OFFSET;
+        uint8_t* shadow_addr = (uint8_t*)(h >> 3) + __ag_shadow_offset;
         *shadow_addr = 8 - first_size;
         start = next_8;
     }
 
     while (start < last_8) {
         uintptr_t h = QASAN_G2H(start);
-        uint8_t* shadow_addr = (uint8_t*)(h >> 3) + SHADOW_OFFSET;
+        uint8_t* shadow_addr = (uint8_t*)(h >> 3) + __ag_shadow_offset;
         *shadow_addr = poison_byte;
         start += 8;
     }
@@ -209,7 +285,7 @@ int asan_giovese_unpoison_guest_region(target_ulong addr, size_t n)
 
     while (start < end) {
         uintptr_t h = QASAN_G2H(start);
-        uint8_t* shadow_addr = (uint8_t*)(h >> 3) + SHADOW_OFFSET;
+        uint8_t* shadow_addr = (uint8_t*)(h >> 3) + __ag_shadow_offset;
         *shadow_addr = 0;
         start += 8;
     }
@@ -261,7 +337,7 @@ static int poisoned_find_error(target_ulong addr, size_t n,
 
     while (start < end) {
         uintptr_t rs = QASAN_G2H(start);
-        int8_t* shadow_addr = (int8_t*)(rs >> 3) + SHADOW_OFFSET;
+        int8_t* shadow_addr = (int8_t*)(rs >> 3) + __ag_shadow_offset;
         int8_t v = *shadow_addr;
         if (v < 0 || (uint8_t)v >= 0x08) {
             if (*fault_addr == 0) {
