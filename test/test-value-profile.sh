@@ -445,11 +445,14 @@ int main(void) {
 }
 EOF
 
-  # Count call instructions to the hooks. Match both x86 (call/callq) and
-  # AArch64 (bl) mnemonics so this works on ELF and Mach-O targets alike.
+  # Count call instructions to the hooks. Match call mnemonics across
+  # architectures (x86 call/callq, ARM/AArch64/PowerPC/LoongArch bl/blx,
+  # RISC-V/MIPS jal/bal, s390x brasl) and anchor on the exact symbol target
+  # (no +offset) so intra-function branches inside the runtime hooks (e.g.
+  # RISC-V bltu/bltz to <__valueprofile_hookN+0x...>) are not miscounted.
   sites() {
     "$OBJDUMP" -d "$1" |
-      grep -cE '(bl|call)[a-z]*[[:space:]].*(__valueprofile_hook|__sanitizer_cov_trace_(const_)?cmp)'
+      grep -cE '[[:space:]](call[lq]?|blx?|c\.jal|jal|bal|brasl?)[[:space:]].*<_?(__valueprofile_hook|__sanitizer_cov_trace_(const_)?cmp)[[:alnum:]_]*(@plt|\$stub)?>'
   }
 
   # __sancov_guards section size / 4 = number of coverage points. llvm-objdump
