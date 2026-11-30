@@ -42,7 +42,7 @@
 
 #define QASAN_G2H(x) ((uintptr_t)g2h_untagged((vaddr)(x)))
 
-static int qasan_disabled = 0;
+static __thread int qasan_disabled = 0;
 
 void* __ag_high_shadow = HIGH_SHADOW_ADDR;
 void* __ag_low_shadow = LOW_SHADOW_ADDR;
@@ -402,13 +402,13 @@ static target_long qasan_actions_dispatcher(CPUArchState* env,
 {
     switch (action) {
         case QASAN_ACTION_CHECK_LOAD:
-            if (asan_giovese_guest_loadN(arg1, arg2)) {
+            if (!qasan_disabled && asan_giovese_guest_loadN(arg1, arg2)) {
                 asan_giovese_report_and_crash(ACCESS_TYPE_LOAD, arg1, arg2, env);
             }
             break;
 
         case QASAN_ACTION_CHECK_STORE:
-            if (asan_giovese_guest_storeN(arg1, arg2)) {
+            if (!qasan_disabled && asan_giovese_guest_storeN(arg1, arg2)) {
                 asan_giovese_report_and_crash(ACCESS_TYPE_STORE, arg1, arg2,
                                               env);
             }
