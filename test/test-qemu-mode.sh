@@ -43,6 +43,12 @@ test -e ../afl-qemu-trace && {
       }
       rm -f errors
 
+      # AFL_ENTRYPOINT reuses the probed absolute address; on RISC-V Sv39
+      # qemuafl's ELF_ET_DYN_BASE hint (0x4000000000) equals TASK_SIZE so the
+      # kernel falls back to ASLR and randomizes PIE loads across runs.
+      if test "$SYS" = "riscv64"; then
+        ${CPU_TARGET_CC} -no-pie -o test-instr ../test-instr.c
+      fi
       $ECHO "$GREY[*] running afl-fuzz for qemu_mode AFL_ENTRYPOINT, this will take approx 6 seconds"
       {
         {
