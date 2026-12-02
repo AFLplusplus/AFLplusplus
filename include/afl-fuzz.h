@@ -784,6 +784,8 @@ typedef struct afl_state {
       clear_screen,                     /* Window resized?                  */
       sync_requested;                   /* Sync request, via SIGUSR2        */
 
+  bool stopped_on_edge_timeout;         /* Edge idle timeout ended this run */
+
   u32 queued_items,                     /* Total number of queued testcases */
       queued_variable,                  /* Testcases with variable behavior */
       queued_at_start,                  /* Total number of initial inputs   */
@@ -830,6 +832,7 @@ typedef struct afl_state {
       last_tmout_probe,                 /* Last -t <n>+ probe (ms)          */
       longest_find_time,                /* Longest time taken for a find    */
       exit_on_time,                     /* Delay to exit if no new paths    */
+      edge_idle_timeout_ms,             /* -H: time without a new edge      */
       sync_time,                        /* Sync time (ms)                   */
       switch_fuzz_mode,                 /* auto or fixed fuzz mode          */
       calibration_time_us,              /* Time spend on calibration        */

@@ -373,6 +373,8 @@ static void usage(u8 *argv0, int more_help) {
       "  -s seed       - use a fixed seed for the RNG\n"
       "  -V seconds    - fuzz for a specified time then terminate (fuzz time "
       "only!)\n"
+      "  -H seconds    - stop after this long without a new coverage edge\n"
+      "                  (0 disables, overrides AFL_EXIT_ON_NO_NEW_EDGES)\n"
       "  -E execs      - fuzz for an approx. no. of total executions then "
       "terminate\n"
       "                  Note: not precise and can have several more "
@@ -442,6 +444,7 @@ static void usage(u8 *argv0, int more_help) {
       "AFL_DUMB_FORKSRV: use fork server without feedback from target\n"
       "AFL_EXIT_WHEN_DONE: exit when all inputs are run and no new finds are found\n"
       "AFL_EXIT_ON_TIME: exit when no new coverage is found within the specified time\n"
+      "AFL_EXIT_ON_NO_NEW_EDGES: seconds without a new edge before stopping (see -H)\n"
       "AFL_EXIT_ON_SEED_ISSUES: exit on any kind of seed issues\n"
       "AFL_EXPAND_HAVOC_NOW: immediately enable expand havoc mode (default: after 60\n"
       "                      minutes and a cycle without finds)\n"
@@ -812,9 +815,10 @@ void afl_handle_version_help(int argc, char **argv) {
 
 void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
 
-  s32 opt /*, user_set_cache = 0*/;
-  u32 show_help = 0;
-  u8  mem_limit_given = 0;
+  s32         opt /*, user_set_cache = 0*/;
+  u32         show_help = 0;
+  u8          mem_limit_given = 0;
+  const char *edge_idle_arg = NULL;
 
   #if defined USE_COLOR && defined ALWAYS_COLORED
   if (getenv("AFL_NO_COLOR") || getenv("AFL_NO_COLOUR")) {
@@ -832,10 +836,10 @@ void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
   afl->argv_cpy = argv_dup;
   afl->argc_cpy = argc;
 
-  // still available: HjJkqv
+  // still available: jJkqv
   while ((opt = getopt(
               argc, argv,
-              "+a:Ab:B:c:CdDe:E:f:F:g:G:hi:I:K:l:L::m:M:nNo:Op:P:Qr:s:S:t:T:"
+              "+a:Ab:B:c:CdDe:E:f:F:g:G:H:hi:I:K:l:L::m:M:nNo:Op:P:Qr:s:S:t:T:"
               "uUV:w:WXx:YzZ")) > 0) {
 
     switch (opt) {
@@ -1524,6 +1528,11 @@ void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
 
         break;
 
+      case 'H':
+        if (edge_idle_arg) { FATAL("Multiple -H options not supported"); }
+        edge_idle_arg = optarg;
+        break;
+
       case 'V': {
 
         afl->most_time_key = 1;
@@ -1709,6 +1718,37 @@ void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
   if (optind == argc || !afl->in_dir || !afl->out_dir || show_help) {
 
     usage(argv[0], show_help);
+
+  }
+
+  if (!edge_idle_arg) {
+
+    edge_idle_arg = get_afl_env("AFL_EXIT_ON_NO_NEW_EDGES");
+
+  }
+
+  if (edge_idle_arg) {
+
+    char *end;
+    errno = 0;
+    u64 seconds = strtoull(edge_idle_arg, &end, 10);
+    if (*edge_idle_arg < '0' || *edge_idle_arg > '9' || *end ||
+        errno == ERANGE || seconds > UINT64_MAX / 1000) {
+
+      FATAL(
+          "Invalid -H/AFL_EXIT_ON_NO_NEW_EDGES value '%s': expected a "
+          "non-negative whole number of seconds",
+          edge_idle_arg);
+
+    }
+
+    if (seconds && afl->non_instrumented_mode) {
+
+      FATAL("-H/AFL_EXIT_ON_NO_NEW_EDGES requires coverage instrumentation");
+
+    }
+
+    afl->edge_idle_timeout_ms = seconds * 1000;
 
   }
 
@@ -3684,8 +3724,8 @@ void afl_load_seeds(afl_state_t *afl) {
 void stop_fuzzing(afl_state_t *afl) {
 
   afl->force_ui_update = 1;  // ensure the screen is reprinted
-  afl->stop_soon = 1;        // ensure everything is written
-  show_stats(afl);           // print the screen one last time
+  if (!afl->stop_soon) { afl->stop_soon = 1; }
+  show_stats(afl);  // print the screen one last time
   write_bitmap(afl);
   save_auto(afl);
 
@@ -3727,6 +3767,13 @@ void stop_fuzzing(afl_state_t *afl) {
 
     SAYF(CURSOR_SHOW cLRD "\n\n+++ Testing aborted %s +++\n" cRST,
          afl->stop_soon == 2 ? "programmatically" : "by user");
+
+  }
+
+  if (afl->stopped_on_edge_timeout) {
+
+    SAYF(cYEL "[!] " cRST "No new coverage edge for %llu s\n",
+         afl->edge_idle_timeout_ms / 1000);
 
   }
 
