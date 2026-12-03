@@ -764,12 +764,10 @@ checks or alter some of the more exotic semantics of the tool:
     within a specified period of time (in seconds). May be convenient for some
     types of automated jobs.
 
-  - `AFL_EXIT_ON_NO_NEW_EDGES` stops an instrumented afl-fuzz instance after
-    the given number of seconds without a newly observed coverage edge. The
-    interval starts when fuzzing starts or resumes. Each new edge restarts it.
-    New hit-count buckets on known edges and value-profile-only finds leave
-    the timer running. The default is 0 (disabled). `-H seconds` takes
-    precedence over the environment variable.
+  - `AFL_EXIT_ON_NO_NEW_EDGES` stops afl-fuzz after the specified number of
+    seconds without a new coverage edge. The timer starts when fuzzing starts
+    or resumes. Each new edge found restarts it. Set it to 0 or leave it unset
+    to disable the timer.
 
   - `AFL_EXIT_WHEN_DONE` causes afl-fuzz to terminate when all existing paths
     have been fuzzed and there were no new finds for a while. This is basically

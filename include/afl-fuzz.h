@@ -832,7 +832,7 @@ typedef struct afl_state {
       last_tmout_probe,                 /* Last -t <n>+ probe (ms)          */
       longest_find_time,                /* Longest time taken for a find    */
       exit_on_time,                     /* Delay to exit if no new paths    */
-      edge_idle_timeout_ms,             /* -H: time without a new edge      */
+      edge_idle_timeout_ms,             /* Time without a new edge (ms)     */
       sync_time,                        /* Sync time (ms)                   */
       switch_fuzz_mode,                 /* auto or fixed fuzz mode          */
       calibration_time_us,              /* Time spend on calibration        */
