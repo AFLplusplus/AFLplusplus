@@ -797,6 +797,22 @@ static void check_term_size(afl_state_t *afl) {
 
 void show_stats(afl_state_t *afl) {
 
+  if (unlikely(afl->edge_idle_timeout_ms && afl->queue_cycle &&
+               !afl->stop_soon)) {
+
+    /* A resumed run gets its own interval, even with an older last_edge_find.
+     */
+    u64 last = MAX(afl->start_time, afl->last_edge_time);
+    u64 now = get_cur_time();
+    if (now >= last && now - last >= afl->edge_idle_timeout_ms) {
+
+      afl->stopped_on_edge_timeout = true;
+      afl->stop_soon = 2;
+
+    }
+
+  }
+
   if (unlikely(afl->pizza_is_served)) {
 
     show_stats_pizza(afl);

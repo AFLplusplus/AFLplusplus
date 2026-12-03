@@ -442,6 +442,7 @@ static void usage(u8 *argv0, int more_help) {
       "AFL_DUMB_FORKSRV: use fork server without feedback from target\n"
       "AFL_EXIT_WHEN_DONE: exit when all inputs are run and no new finds are found\n"
       "AFL_EXIT_ON_TIME: exit when no new coverage is found within the specified time\n"
+      "AFL_EXIT_ON_NO_NEW_EDGES=N: stop after N seconds without a new coverage edge\n"
       "AFL_EXIT_ON_SEED_ISSUES: exit on any kind of seed issues\n"
       "AFL_EXPAND_HAVOC_NOW: immediately enable expand havoc mode (default: after 60\n"
       "                      minutes and a cycle without finds)\n"
@@ -2067,6 +2068,32 @@ void afl_check_environment(afl_state_t *afl) {
 
   }
 
+  const char *edge_idle = get_afl_env("AFL_EXIT_ON_NO_NEW_EDGES");
+  if (edge_idle) {
+
+    char *end;
+    errno = 0;
+    u64 seconds = strtoull(edge_idle, &end, 10);
+    if (*edge_idle < '0' || *edge_idle > '9' || *end || errno == ERANGE ||
+        seconds > UINT64_MAX / 1000) {
+
+      FATAL(
+          "Invalid AFL_EXIT_ON_NO_NEW_EDGES value '%s': expected a "
+          "non-negative whole number of seconds",
+          edge_idle);
+
+    }
+
+    if (seconds && afl->non_instrumented_mode) {
+
+      FATAL("AFL_EXIT_ON_NO_NEW_EDGES requires coverage instrumentation");
+
+    }
+
+    afl->edge_idle_timeout_ms = seconds * 1000;
+
+  }
+
   if (afl->afl_env.afl_max_det_extras) {
 
     s32 max_det_extras = atoi(afl->afl_env.afl_max_det_extras);
@@ -3684,8 +3711,8 @@ void afl_load_seeds(afl_state_t *afl) {
 void stop_fuzzing(afl_state_t *afl) {
 
   afl->force_ui_update = 1;  // ensure the screen is reprinted
-  afl->stop_soon = 1;        // ensure everything is written
-  show_stats(afl);           // print the screen one last time
+  if (!afl->stop_soon) { afl->stop_soon = 1; }
+  show_stats(afl);  // print the screen one last time
   write_bitmap(afl);
   save_auto(afl);
 
@@ -3727,6 +3754,13 @@ void stop_fuzzing(afl_state_t *afl) {
 
     SAYF(CURSOR_SHOW cLRD "\n\n+++ Testing aborted %s +++\n" cRST,
          afl->stop_soon == 2 ? "programmatically" : "by user");
+
+  }
+
+  if (afl->stopped_on_edge_timeout) {
+
+    SAYF(cYEL "[!] " cRST "No new coverage edge for %llu s\n",
+         afl->edge_idle_timeout_ms / 1000);
 
   }
 

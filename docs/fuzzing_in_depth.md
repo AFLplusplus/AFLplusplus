@@ -807,6 +807,11 @@ e.g., `afl-plot out/default /srv/www/htdocs/plot`.
 
 To stop an afl-fuzz run, press Control-C.
 
+To stop after ten minutes without a new coverage edge, run
+`AFL_EXIT_ON_NO_NEW_EDGES=600 afl-fuzz -i in -o out -- ./target`.
+Each parallel instance tracks its own coverage, including edges found when
+importing inputs.
+
 To restart an afl-fuzz run, just reuse the same command line but replace the `-i
 directory` with `-i -` or set `AFL_AUTORESUME=1`.
 
