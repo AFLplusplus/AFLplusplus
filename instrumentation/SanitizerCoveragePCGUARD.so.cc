@@ -908,7 +908,8 @@ void ModuleSanitizerCoverageAFL::emitPathCoverage(Function &F) {
     Value *guardIdx32 =
         IRB.CreateAdd(p, ConstantInt::get(Int32, current_path_guard_base));
     Value *guardIdx = IRB.CreateZExt(guardIdx32, IntegerType::getInt64Ty(Ctx));
-    Value *guardSlot = IRB.CreateGEP(Int32, FunctionGuardArray, guardIdx);
+    Value *guardSlot = IRB.CreateGEP(
+        Int32, IRB.CreatePointerCast(FunctionGuardArray, Int32PtrTy), guardIdx);
     LoadInst *bitmapId = IRB.CreateLoad(Int32, guardSlot);
     setNoSanitizeMetadata(bitmapId);
     setNoInstrumentMetadata(bitmapId);

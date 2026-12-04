@@ -3268,9 +3268,7 @@ bool runSlackMode(Module &M, ModuleAnalysisManager &, const BugPassState &S) {
         if (!EV->getType()->isIntegerTy(1)) continue;
         IRBuilder<> B(EV->getNextNode());
         inheritDebugLoc(B, EV);
-        Value   *u64_max = ConstantInt::get(I64, (uint64_t)-1);
-        Value   *zero = ConstantInt::get(I64, 0);
-        Value   *slack = B.CreateSelect(EV, zero, u64_max);
+        Value   *slack = B.CreateSExt(B.CreateNot(EV), I64);
         uint32_t id = siteSlotId(func_name, site_idx++, BUG_MODE_SALT_SLACK);
         B.CreateCall(slackHook, {ConstantInt::get(I32, id), slack});
         ++sites;

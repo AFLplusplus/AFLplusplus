@@ -133,9 +133,15 @@ bool AFLAutoState::keyOf(Value *ptr, Type *accessTy, std::string &key,
   if (auto *GV = dyn_cast<GlobalVariable>(base)) {
 
     if (GV->isConstant()) { return false; }
+#if LLVM_VERSION_MAJOR >= 18
     if (GV->getName().starts_with("__afl") ||
         GV->getName().starts_with("llvm.")) {
 
+#else
+    if (GV->getName().startswith("__afl") ||
+        GV->getName().startswith("llvm.")) {
+
+#endif
       return false;
 
     }
