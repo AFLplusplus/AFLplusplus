@@ -282,7 +282,7 @@ class ModuleSanitizerCoverageLTO
   Value                           *MapPtrFixed = NULL;
   Value                           *HoistedMapPtr = NULL;
   AllocaInst                      *CTX_add = NULL;
-  std::ofstream                    dFile;
+  FILE                            *dFile = NULL;
   size_t                           found = 0;
   bool                             deny_exec = false;
   bool                             reachability_mode = false;
@@ -677,8 +677,8 @@ bool ModuleSanitizerCoverageLTO::instrumentModule(
 
   if ((ptr = getenv("AFL_LLVM_DOCUMENT_IDS")) != NULL) {
 
-    dFile.open(ptr, std::ofstream::out | std::ofstream::app);
-    if (!dFile.is_open()) WARNF("Cannot access document file %s", ptr);
+    dFile = fopen(ptr, "a");
+    if (!dFile) WARNF("Cannot access document file %s", ptr);
 
   }
 
@@ -920,7 +920,10 @@ bool ModuleSanitizerCoverageLTO::instrumentModule(
 
             /* we do something different here, putting this BB and the
                successors in a block map */
-            if (!FuncName.compare("__afl_persistent_loop")) {
+            /* "\1___..." is the Mach-O form of the __AFL_LOOP asm label, see
+               markPersistentLoopEdges() */
+            if (!FuncName.compare("__afl_persistent_loop") ||
+                !FuncName.compare("\1___afl_persistent_loop")) {
 
               BlockList.push_back(&BB);
               for (succ_iterator SI = succ_begin(&BB), SE = succ_end(&BB);
@@ -1290,7 +1293,12 @@ bool ModuleSanitizerCoverageLTO::instrumentModule(
     instrumentFunction(F, DTCallback, PDTCallback);
 
   // AFL++ START
-  if (dFile.is_open()) dFile.close();
+  if (dFile) {
+
+    fclose(dFile);
+    dFile = NULL;
+
+  }
 
   if (!getenv("AFL_LLVM_LTO_SKIPINIT") &&
       (!getenv("AFL_LLVM_LTO_DONTWRITEID") || dictionary.size() || map_addr)) {
@@ -1563,7 +1571,11 @@ static void markPersistentLoopEdges(Function &F) {
       CallInst *call = dyn_cast<CallInst>(&IN);
       if (!call) continue;
       Function *callee = call->getCalledFunction();
-      if (callee && callee->getName() == "__afl_persistent_loop") {
+      /* __AFL_LOOP declares the runtime function with an asm label, which on
+         Mach-O carries the extra leading underscore and so shows up in the IR
+         behind LLVM's "\1" no-mangle marker. */
+      if (callee && (callee->getName() == "__afl_persistent_loop" ||
+                     callee->getName() == "\1___afl_persistent_loop")) {
 
         calls_loop = true;
         break;
@@ -2803,12 +2815,12 @@ void ModuleSanitizerCoverageLTO::InjectCoverageAtBlock(Function   &F,
     // AFL++ START
     ++afl_global_id;
 
-    if (dFile.is_open()) {
+    if (dFile) {
 
       unsigned long long int moduleID =
           (((unsigned long long int)(rand() & 0xffffffff)) << 32) | getpid();
-      dFile << "ModuleID=" << moduleID << " Function=" << F.getName().str()
-            << " edgeID=" << afl_global_id << "\n";
+      fprintf(dFile, "ModuleID=%llu Function=%s edgeID=%u\n", moduleID,
+              F.getName().str().c_str(), afl_global_id);
 
     }
 

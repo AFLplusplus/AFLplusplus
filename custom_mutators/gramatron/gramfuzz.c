@@ -30,32 +30,33 @@ typedef struct my_mutator {
 
 } my_mutator_t;
 
-
-
 state *create_pda(u8 *automaton_file) {
+
   // changed from json_object to cJSON
-  cJSON       *parsed_json;
-  state       *pda;
-  cJSON       *source_obj, *attr;
-  int          arraylen, ii, ii2, trigger_len, error;
+  cJSON *parsed_json;
+  state *pda;
+  cJSON *source_obj, *attr;
+  int    arraylen, ii, ii2, trigger_len, error;
 
   printf("\n[GF] Automaton file passed:%s", automaton_file);
   // parsed_json =
   // json_object_from_file("./gramfuzz/php_gnf_processed_full.json");
   parsed_json = load_json_file(automaton_file);
   if (!parsed_json) {
+
     PFATAL("Failed to load automaton JSON from '%s'", automaton_file);
+
   }
 
   // Getting final state
   source_obj = cJSON_GetObjectItem(parsed_json, "final_state");
-  const char * final_source_obj = source_obj->valuestring;
+  const char *final_source_obj = source_obj->valuestring;
   printf("\t\nFinal=%s\n", final_source_obj);
   final_state = atoi(final_source_obj);
 
   // Getting initial state
   source_obj = cJSON_GetObjectItem(parsed_json, "init_state");
-  const char * init_source_obj = source_obj->valuestring;
+  const char *init_source_obj = source_obj->valuestring;
   init_state = atoi(init_source_obj);
   printf("\tInit=%s\n", init_source_obj);
 
@@ -65,11 +66,11 @@ state *create_pda(u8 *automaton_file) {
   printf("\tNumStates=%d\n", numstates);
 
   // Allocate state space for each pda state
-  pda = (state *)calloc(numstates,sizeof(state));
+  pda = (state *)calloc(numstates, sizeof(state));
   // Getting PDA representation
   source_obj = cJSON_GetObjectItem(parsed_json, "pda");
-  cJSON * state_item;
-  cJSON_ArrayForEach(state_item,source_obj) {
+  cJSON *state_item;
+  cJSON_ArrayForEach(state_item, source_obj) {
 
     state   *state_ptr;
     trigger *trigger_ptr;
@@ -160,10 +161,8 @@ my_mutator_t *afl_custom_init(afl_state_t *afl, unsigned int seed) {
   // data->mutator_buf = NULL;
 
   char *automaton_file = getenv("GRAMATRON_AUTOMATION");
-  fprintf(stderr,
-        "[GF] automaton_file ptr=%p, value='%s'\n",
-        (void *)automaton_file,
-        automaton_file ? automaton_file : "(null)");
+  fprintf(stderr, "[GF] automaton_file ptr=%p, value='%s'\n",
+          (void *)automaton_file, automaton_file ? automaton_file : "(null)");
   fflush(stderr);
 
   if (automaton_file) {
@@ -217,7 +216,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, uint8_t *buf, size_t buf_size,
   } else if (data->mut_idx == 2) {  // Perform splice mutation
 
     // we cannot use the supplied splice data so choose a new random file
-    u32                 tid = gf_rand_below(global_afl, data->afl->queued_items);
+    u32 tid = gf_rand_below(global_afl, data->afl->queued_items);
     struct queue_entry *q = data->afl->queue_buf[tid];
 
     // Read the input representation for the splice candidate
@@ -254,6 +253,9 @@ size_t afl_custom_fuzz(my_mutator_t *data, uint8_t *buf, size_t buf_size,
         0;  // Wrap around if we have reached end of the mutator list
   else
     data->mut_idx += 1;
+
+  // A mutant longer than max_size is discarded.
+  if (data->mutated_walk->inputlen > max_size) { return 0; }
 
   // Unparse the mutated automaton walk
   if (data->unparsed_input) { free(data->unparsed_input); }
@@ -306,7 +308,7 @@ u8 afl_custom_queue_new_entry(my_mutator_t  *data,
     fd = open(filename_new_queue, O_WRONLY | O_CREAT | O_TRUNC,
               S_IRUSR | S_IWUSR);
     if (fd < 0) { PFATAL("Failed to update file '%s'", filename_new_queue); }
-    int written = write(fd, unparsed_input, new_input->inputlen + 1);
+    int written = write(fd, unparsed_input, new_input->inputlen);
     close(fd);
 
     free(new_input->start);

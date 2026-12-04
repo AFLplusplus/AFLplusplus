@@ -1,14 +1,15 @@
 import sys
 import json
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 # import pygraphviz as pgv
 
 gram_data = None
 state_count = 1
 pda = []
-worklist = []
+worklist = deque()
 state_stacks = {} 
+stack_states = {}
 
 # === If user provides upper bound on the stack size during FSA creation ===
 # Specifies the upper bound to which the stack is allowed to grow
@@ -37,7 +38,7 @@ def main(grammar, limit):
         # Take an element from the worklist
         # print ('================')
         # print ('Worklist:', worklist)
-        element = worklist.pop(0)
+        element = worklist.popleft()
         prep_transitions(element)
     
     pda_file = filename + '_transition.json'
@@ -79,7 +80,7 @@ def prep_transitions(element):
     '''
     Generates transitions
     '''
-    global gram_data, state_count, pda, worklist, state_stacks, stack_limit, unexpanded_rules
+    global gram_data, state_count, pda, worklist, state_stacks, stack_states, stack_limit, unexpanded_rules
     state = element[0]
     try:
         nonterminal = element[1][0] 
@@ -117,17 +118,13 @@ def prep_transitions(element):
         # Check if a recursive transition state being created, if so make a backward
         # edge and don't add anything to the worklist
         # print (state_stacks)
-        if state_stacks:
-            for state_element, stack in state_stacks.items():
-                # print ('Stack:', sorted(stack))
-                # print ('State stack:', sorted(state_stack))
-                if sorted(stack) == sorted(state_stack):
-                    transition['dest'] = state_element
-                    # print ('Recursive:', transition)
-                    pda.append(transition)
-                    count += 1
-                    isRecursive = True
-                    break 
+        state_element = stack_states.get(tuple(sorted(state_stack)))
+        if state_element is not None:
+            transition['dest'] = state_element
+            # print ('Recursive:', transition)
+            pda.append(transition)
+            count += 1
+            isRecursive = True
         # If a recursive transition exercised don't add the same transition as a new
         # edge, continue onto the next transitions
         if isRecursive:
@@ -146,6 +143,7 @@ def prep_transitions(element):
         pda.append(transition)
         worklist.append([transition['dest'], transition['stack']])
         state_stacks[transition['dest']] = state_stack
+        stack_states.setdefault(tuple(sorted(state_stack)), transition['dest'])
         state_count += 1
         count += 1
 
@@ -153,7 +151,7 @@ def tokenize(rule):
     '''
     Gets the terminal and the corresponding stack symbols from a rule in GNF form
     '''
-    pattern = re.compile("([r])*\'([\s\S]+)\'([\s\S]*)")
+    pattern = re.compile(r"([r])*\'([\s\S]+)\'([\s\S]*)")
     terminal = None
     ss = None
     termIsRegex = False
@@ -202,23 +200,27 @@ def postprocess():
     # Cull transitions to states which were not expanded owing to the stack limit
     if stack_limit:
 
-        blocklist = []
-        for final_state in final:
-            for transition in pda:
-                if (transition["dest"] == final_state) and (len(transition["stack"]) > 0):
-                    blocklist.append(transition["dest"])
-                    continue
-                else:
-                    culled_pda.append(transition)
-        
-        culled_final = [state for state in final if state not in blocklist]
+        culled_final = [state for state in final if any(t["dest"] == state and not t["stack"] for t in pda)]
 
         assert len(culled_final) == 1, 'More than one final state found'
 
+        # The stack limit leaves states from which the final state cannot be reached: states
+        # that were not expanded, and states whose transitions all lead to such states, even
+        # through loops. Transitions into them are culled, so that every walk can complete.
+        sources = defaultdict(list)
+        for transition in pda:
+            sources[transition["dest"]].append(transition["source"])
+        live = {culled_final[0]}
+        todo = [culled_final[0]]
+        while todo:
+            for source in sources[todo.pop()]:
+                if source not in live:
+                    live.add(source)
+                    todo.append(source)
+        culled_pda = [transition for transition in pda if transition["dest"] in live]
+
         for transition in culled_pda:
             state = transition["source"]
-            if transition["dest"] in blocklist:
-                    continue 
             num_transitions += 1
             memoized[state].append([transition["trigger"], transition["dest"], 
                 transition["terminal"]])

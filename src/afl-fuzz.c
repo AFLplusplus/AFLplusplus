@@ -2207,22 +2207,7 @@ void afl_check_environment(afl_state_t *afl) {
 
   }
 
-  if (afl->afl_env.afl_crash_exitcode) {
-
-    long exitcode = strtol(afl->afl_env.afl_crash_exitcode, NULL, 10);
-    if ((!exitcode && (errno == EINVAL || errno == ERANGE)) ||
-        exitcode < -127 || exitcode > 128) {
-
-      FATAL("Invalid crash exitcode, expected -127 to 128, but got %s",
-            afl->afl_env.afl_crash_exitcode);
-
-    }
-
-    afl->fsrv.uses_crash_exitcode = true;
-    // WEXITSTATUS is 8 bit unsigned
-    afl->fsrv.crash_exitcode = (u8)exitcode;
-
-  }
+  configure_afl_crash_exitcode(&afl->fsrv, afl->afl_env.afl_crash_exitcode);
 
   if (afl->non_instrumented_mode == 2 && afl->no_forkserver) {
 
@@ -2748,7 +2733,7 @@ void afl_setup_environment(afl_state_t *afl) {
 
   pivot_inputs(afl);
 
-  if (!afl->timeout_given) { find_timeout(afl); }  // only for resumes!
+  if (afl->timeout_given != 1) { find_timeout(afl); }  // only for resumes!
 
   if (afl->afl_env.afl_tmpdir && !afl->in_place_resume) {
 
@@ -3352,6 +3337,56 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
 }
 
+static void measure_resume_child_init(afl_state_t *afl) {
+
+  if (!afl->fsrv.persistent_mode || afl->fsrv.child_init_tmout ||
+      afl->timeout_given == 1 || afl->afl_env.afl_no_startup_calibration) {
+
+    return;
+
+  }
+
+  for (u32 i = 0; i < afl->queued_items; ++i) {
+
+    struct queue_entry *q = afl->queue_buf[i];
+    if (q->disabled) { continue; }
+
+    u8 *mem = queue_testcase_get(afl, q);
+    u8  saved_keep_original = afl->afl_env.afl_post_process_keep_original;
+    afl->afl_env.afl_post_process_keep_original = 1;
+
+    u32 cap = afl->exec_tmout_ceil ? afl->exec_tmout_ceil : EXEC_TIMEOUT;
+    u32 cold_tmout = MAX(afl->fsrv.exec_tmout, cap);
+    (void)write_to_testcase(afl, (void **)&mem, q->len, 1);
+    u64 cold_start_us = get_cur_time_us();
+    u8  fault = fuzz_run_target(afl, &afl->fsrv, cold_tmout);
+    u64 cold_us = get_cur_time_us() - cold_start_us;
+
+    if (fault == FSRV_RUN_OK && afl->fsrv.child_pid > 0 && !afl->stop_soon) {
+
+      (void)write_to_testcase(afl, (void **)&mem, q->len, 1);
+      u64 warm_start_us = get_cur_time_us();
+      fault = fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
+      u64 warm_us = get_cur_time_us() - warm_start_us;
+
+      if (fault == FSRV_RUN_OK && cold_us > warm_us) {
+
+        u64 init_ms = (cold_us - warm_us + 999) / 1000;
+        afl->fsrv.child_init_tmout =
+            MIN(cold_tmout,
+                MAX(init_ms + CAL_TMOUT_ADD, init_ms * CAL_TMOUT_PERC / 100));
+
+      }
+
+    }
+
+    afl->afl_env.afl_post_process_keep_original = saved_keep_original;
+    break;
+
+  }
+
+}
+
 void afl_load_seeds(afl_state_t *afl) {
 
   if (unlikely(afl->fast_resume)) {
@@ -3438,6 +3473,8 @@ void afl_load_seeds(afl_state_t *afl) {
     u32                 q_len = o_end - o_start;
     struct queue_entry *q;
 
+    afl->max_depth = 0;
+
     for (u32 i = 0; i < afl->queued_items; i++) {
 
       q = afl->queue_buf[i];
@@ -3459,6 +3496,8 @@ void afl_load_seeds(afl_state_t *afl) {
       afl->total_bitmap_size += q->bitmap_size;
       ++afl->total_bitmap_entries;
       update_bitmap_score(afl, q, false);
+
+      if (q->depth > afl->max_depth) { afl->max_depth = q->depth; }
 
       if (q->was_fuzzed) { --afl->pending_not_fuzzed; }
 
@@ -3615,6 +3654,8 @@ void afl_load_seeds(afl_state_t *afl) {
 
     }
 
+    measure_resume_child_init(afl);
+
   } else {
 
     state_alloc(afl);
@@ -3641,6 +3682,29 @@ void afl_load_seeds(afl_state_t *afl) {
     } else {
 
       ACTF("Skipping initial seed calibration due option override!");
+
+      /* Some modes start the forkserver during calibration rather than map
+         size detection. Skipping calibration must not skip that setup. */
+
+      if (!afl->fsrv.fsrv_pid) {
+
+        u8 vp_env_armed = vp_env_arm(afl);
+        afl_fsrv_start(&afl->fsrv, afl->argv, &afl->stop_soon,
+                       afl->afl_env.afl_debug_child);
+        if (vp_env_armed) { vp_env_disarm(); }
+
+      }
+
+      if (afl->fsrv.support_shmem_fuzz && !afl->fsrv.use_shmem_fuzz) {
+
+        afl_shm_deinit(afl->shm_fuzz);
+        ck_free(afl->shm_fuzz);
+        afl->shm_fuzz = NULL;
+        afl->fsrv.support_shmem_fuzz = 0;
+        afl->fsrv.shmem_fuzz = NULL;
+
+      }
+
       usleep(1000);
 
     }
