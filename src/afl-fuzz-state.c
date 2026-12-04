@@ -167,7 +167,7 @@ void afl_resize_map_buffers(afl_state_t *afl, u32 old_size, u32 new_size) {
 void read_afl_environment(afl_state_t *afl, char **envp) {
 
   int   index = 0, issue_detected = 0;
-  char *env;
+  char *env, *ignore = getenv("AFL_IGNORE_UNKNOWN_ENVS");
   while ((env = envp[index++]) != NULL) {
 
     if (strncmp(env, "ALF_", 4) == 0) {
@@ -928,7 +928,7 @@ void read_afl_environment(afl_state_t *afl, char **envp) {
 
       }
 
-      if (match == 0) {
+      if (match == 0 && !ignore) {
 
         WARNF("Mistyped AFL environment variable: %s", env);
         issue_detected = 1;
