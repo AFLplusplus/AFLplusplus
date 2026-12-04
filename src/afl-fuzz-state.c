@@ -73,6 +73,8 @@ void afl_state_init(afl_state_t *afl, uint32_t map_size) {
   afl->max_length = MAX_FILE;
   afl->switch_fuzz_mode = STRATEGY_SWITCH_TIME * 1000;
   afl->q_testcase_max_cache_size = TESTCASE_CACHE_SIZE * 1048576UL;
+  afl->afl_env.afl_state_admit_pct = STATE_ADMIT_PCT;
+  afl->afl_env.afl_state_yield_pct = STATE_YIELD_PCT;
 
 #ifdef HAVE_AFFINITY
   afl->cpu_aff = -1;                    /* Selected CPU core                */
@@ -817,6 +819,67 @@ void read_afl_environment(afl_state_t *afl, char **envp) {
 
             }
 
+          } else if (!strncmp(env, "AFL_TIME_ACCOUNTING",
+
+                              afl_environment_variable_len)) {
+
+            afl->afl_env.afl_time_accounting =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_STATE_ADMIT_PCT",
+
+                              afl_environment_variable_len)) {
+
+            afl->afl_env.afl_state_admit_pct =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+            if (afl->afl_env.afl_state_admit_pct < 0 ||
+                afl->afl_env.afl_state_admit_pct > 100) {
+
+              WARNF("AFL_STATE_ADMIT_PCT out of range, using %u",
+                    STATE_ADMIT_PCT);
+              afl->afl_env.afl_state_admit_pct = STATE_ADMIT_PCT;
+
+            }
+
+          } else if (!strncmp(env, "AFL_IJON_ADMIT_PCT",
+
+                              afl_environment_variable_len)) {
+
+            afl->afl_env.afl_ijon_admit_pct =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+            if (afl->afl_env.afl_ijon_admit_pct < 0 ||
+                afl->afl_env.afl_ijon_admit_pct > 100) {
+
+              WARNF("AFL_IJON_ADMIT_PCT out of range, bound disabled");
+              afl->afl_env.afl_ijon_admit_pct = 0;
+
+            }
+
+          } else if (!strncmp(env, "AFL_STATE_YIELD_PCT",
+
+                              afl_environment_variable_len)) {
+
+            afl->afl_env.afl_state_yield_pct =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+            if (afl->afl_env.afl_state_yield_pct < 0 ||
+                afl->afl_env.afl_state_yield_pct > 100) {
+
+              WARNF("AFL_STATE_YIELD_PCT out of range, using %u",
+                    STATE_YIELD_PCT);
+              afl->afl_env.afl_state_yield_pct = STATE_YIELD_PCT;
+
+            }
+
+          } else if (!strncmp(env, "AFL_WATCHDOG_MS",
+
+                              afl_environment_variable_len)) {
+
+            afl->afl_env.afl_watchdog_ms =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
           }
 
         } else {
@@ -942,6 +1005,8 @@ void afl_state_deinit(afl_state_t *afl) {
   ck_free(afl->virgin_bits);
   ck_free(afl->virgin_tmout);
   ck_free(afl->virgin_crash);
+  ck_free(afl->virgin_undo);
+  ck_free(afl->virgin_reclaim);
   ck_free(afl->var_bytes);
   ck_free(afl->top_rated);
   if (afl->vp_frontier) { ck_free(afl->vp_frontier); }
@@ -955,6 +1020,8 @@ void afl_state_deinit(afl_state_t *afl) {
   ck_free(afl->clean_trace_custom);
   ck_free(afl->first_trace);
   ck_free(afl->map_tmp_buf);
+
+  state_free(afl);
 
   /* Free IJON max tracking state */
   if (afl->ijon_state) {

@@ -502,6 +502,7 @@ void write_stats_file(afl_state_t *afl, u32 t_bytes, double bitmap_cvg,
       "peak_rss_mb       : %lu\n"
       "cpu_affinity      : %d\n"
       "edges_found       : %u\n"
+      "cov_edges_found   : %u\n"
       "total_edges       : %u\n"
       "var_byte_count    : %u\n"
       "havoc_expansion   : %u\n"
@@ -549,7 +550,8 @@ void write_stats_file(afl_state_t *afl, u32 t_bytes, double bitmap_cvg,
 #else
       -1,
 #endif
-      t_bytes, afl->fsrv.real_map_size, afl->var_byte_count, afl->expand_havoc,
+      t_bytes, count_cov_non_255_bytes(afl, afl->virgin_bits),
+      afl->fsrv.real_map_size, afl->var_byte_count, afl->expand_havoc,
       afl->a_extras_cnt, afl->q_testcase_cache_size,
       afl->q_testcase_cache_count, afl->q_testcase_evictions,
       afl->q_testcase_hits, afl->q_testcase_misses, afl->use_banner,
@@ -568,6 +570,143 @@ void write_stats_file(afl_state_t *afl, u32 t_bytes, double bitmap_cvg,
       afl->orig_cmdline);
 
   fprintf(f, "starved_count     : %llu\n", afl->starved_count);
+
+  if (unlikely(afl->state_mode || afl->time_accounting)) {
+
+    u64 target_us = afl->target_exec_us;
+    u64 target_cnt = afl->target_exec_cnt ? afl->target_exec_cnt : 1;
+    u64 total_execs = afl->fsrv.total_execs ? afl->fsrv.total_execs : 1;
+
+    if (afl->time_accounting) {
+
+      fprintf(f,
+              "target_time_us    : %llu\n"
+              "target_time_pct   : %0.02f%%\n"
+              "us_per_exec_target: %0.02f\n"
+              "us_per_exec_total : %0.02f\n",
+              target_us, (double)target_us * 100 / ((double)runtime_ms * 1000),
+              (double)target_us / (double)target_cnt,
+              (double)runtime_ms * 1000 / (double)total_execs);
+
+    }
+
+    if (afl->state_mode) {
+
+      char mode_str[16];
+      u32  mp = 0;
+
+      if (afl->state_mode & STATE_MODE_DEEP) { mode_str[mp++] = 'd'; }
+      if (afl->state_mode & STATE_MODE_CONTRACT) { mode_str[mp++] = 'c'; }
+      if (afl->state_mode & STATE_MODE_BENCH) { mode_str[mp++] = 'b'; }
+      if (afl->state_mode & STATE_MODE_WATCHDOG) { mode_str[mp++] = 'w'; }
+      if (afl->state_mode & STATE_MODE_HIWATER) { mode_str[mp++] = 'm'; }
+      mode_str[mp] = 0;
+
+      fprintf(f,
+              "state_mode        : %s\n"
+              "slow_path_execs   : %llu\n"
+              "slow_path_pct     : %0.02f%%\n",
+              mode_str, afl->slow_path_execs,
+              (double)afl->slow_path_execs * 100 / (double)total_execs);
+
+    }
+
+    if (afl->state_mode & STATE_MODE_DEEP) {
+
+      fprintf(f,
+              "shelf_cells_used  : %u\n"
+              "shelf_members     : %u\n",
+              afl->shelf_cells_used, afl->shelf_members);
+
+    }
+
+    if (afl->state_mode & STATE_MODE_CONTRACT) {
+
+      fprintf(f,
+              "contract_check    : %s\n"
+              "contract_diff     : %u\n",
+              afl->contract_checked ? (afl->contract_failed ? "fail" : "pass")
+                                    : "skipped",
+              afl->contract_diff_edges);
+
+    }
+
+    if (afl->state_mode & STATE_MODE_BENCH) {
+
+      fprintf(f,
+              "cost_fork_us      : %llu\n"
+              "cost_setup_us     : %llu\n",
+              afl->fork_cost_us, afl->setup_cost_us);
+
+      if (afl->prefix_cost_us) {
+
+        fprintf(f,
+                "cost_prefix_us    : %llu\n"
+                "cost_prefix_pct   : %0.02f%%\n",
+                afl->prefix_cost_us, afl->prefix_share_pct);
+
+      }
+
+    }
+
+    {
+
+      u32 i, cnt = 0, ops_max = 0;
+      u64 ops_sum = 0;
+
+      for (i = 0; i < afl->queued_items; ++i) {
+
+        struct queue_entry *q = afl->queue_buf[i];
+
+        if (unlikely(!q) || q->disabled || !q->op_count) { continue; }
+        ops_sum += q->op_count;
+        if (q->op_count > ops_max) { ops_max = q->op_count; }
+        ++cnt;
+
+      }
+
+      if (cnt) {
+
+        fprintf(f,
+                "plugin_described  : %u\n"
+                "plugin_ops_avg    : %0.02f\n"
+                "plugin_ops_max    : %u\n",
+                cnt, (double)ops_sum / (double)cnt, ops_max);
+
+      }
+
+    }
+
+    if (afl->hw_bits) {
+
+      fprintf(f,
+              "hw_only_saves     : %llu\n"
+              "hw_only_paid      : %llu\n"
+              "hw_credits        : %llu\n"
+              "hw_slots          : %u\n"
+              "hw_admit_off      : %u\n",
+              afl->hw_only_admits, afl->hw_only_paid, afl->hw_credits,
+              afl->hw_slots, afl->hw_admit_off);
+
+    }
+
+  }
+
+  if (unlikely(afl->fsrv.use_ijon)) {
+
+    fprintf(f,
+            "ijon_max_vars     : %zu\n"
+            "ijon_max_updates  : %zu\n"
+            "ijon_only_saves   : %llu\n"
+            "ijon_only_paid    : %llu\n"
+            "ijon_admit_off    : %u\n"
+            "ijon_replay_int   : %d\n",
+            afl->ijon_state ? afl->ijon_state->num_entries : (size_t)0,
+            afl->ijon_state ? afl->ijon_state->num_updates : (size_t)0,
+            afl->ijon_only_admits, afl->ijon_only_paid, afl->ijon_admit_off,
+            afl_ijon_replay_interval);
+
+  }
 
   if (unlikely(afl->afl_env.afl_starved_minimize_queue)) {
 
@@ -788,7 +927,64 @@ static void check_term_size(afl_state_t *afl) {
   if (ioctl(1, TIOCGWINSZ, &ws)) { return; }
 
   if (ws.ws_row == 0 || ws.ws_col == 0) { return; }
-  if (ws.ws_row < 24 || ws.ws_col < 79) { afl->term_too_small = 1; }
+
+  u32 rows_needed = (afl->state_mode || afl->time_accounting) ? 25 : 24;
+
+  if (ws.ws_row < rows_needed || ws.ws_col < 79) { afl->term_too_small = 1; }
+
+}
+
+/* Two extra UI lines for state fuzzing mode (-J), appended below the grid.
+   Both are padded to a fixed width so a shrinking value leaves no ghosts. */
+
+static void show_state_lines(afl_state_t *afl) {
+
+  char   line[256];
+  size_t n;
+
+#define STATE_APPEND(...)                                         \
+  do {                                                            \
+                                                                  \
+    if (n < sizeof(line) - 1) {                                   \
+                                                                  \
+      int _w = snprintf(line + n, sizeof(line) - n, __VA_ARGS__); \
+      n = (_w < 0) ? n : MIN(n + (size_t)_w, sizeof(line) - 1);   \
+                                                                  \
+    }                                                             \
+                                                                  \
+  } while (0)
+
+  if (likely(!afl->state_mode && !afl->time_accounting)) { return; }
+
+  line[0] = 0;
+  n = 0;
+
+  if (afl->time_accounting) {
+
+    u64 runtime_ms = afl->prev_run_time + get_cur_time() - afl->start_time + 1;
+    STATE_APPEND("tgt/tot %0.1f%%", (double)afl->target_exec_us * 100 /
+                                        ((double)runtime_ms * 1000));
+
+  }
+
+  if (afl->state_mode & STATE_MODE_DEEP) {
+
+    STATE_APPEND("%sshelf %uc/%uw", n ? " | " : "", afl->shelf_cells_used,
+                 afl->shelf_members);
+
+  }
+
+  if (afl->state_mode) {
+
+    u64 execs = afl->fsrv.total_execs ? afl->fsrv.total_execs : 1;
+    STATE_APPEND("%sslow %0.1f%%", n ? " | " : "",
+                 (double)afl->slow_path_execs * 100 / (double)execs);
+
+  }
+
+  SAYF(cGRA "  state" cRST " : %-70.70s\n", line);
+
+#undef STATE_APPEND
 
 }
 
@@ -1626,6 +1822,13 @@ void show_stats_normal(afl_state_t *afl) {
               " %s " bSTG bH2 bRB bSTOP cRST RESET_G1,
        afl->fuzz_mode == 0 ? "explore" : "exploit", get_fuzzing_state(afl));
 
+  if (unlikely(afl->state_mode || afl->time_accounting)) {
+
+    SAYF("\n");
+    show_state_lines(afl);
+
+  }
+
 #undef IB
 
   /* Hallelujah! */
@@ -2461,6 +2664,13 @@ void show_stats_pizza(afl_state_t *afl) {
 
   /* Last line */
   SAYF(SET_G1 "\n" bSTG bLB bH30 bH20 bH2 bH20 bH2 bH bRB bSTOP cRST RESET_G1);
+
+  if (unlikely(afl->state_mode || afl->time_accounting)) {
+
+    SAYF("\n");
+    show_state_lines(afl);
+
+  }
 
 #undef IB
 
