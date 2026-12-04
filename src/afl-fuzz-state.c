@@ -200,7 +200,15 @@ void read_afl_environment(afl_state_t *afl, char **envp) {
             env[afl_environment_variable_len] == '=') {
 
           match = 1;
-          if (!strncmp(env, "AFL_SKIP_CPUFREQ", afl_environment_variable_len)) {
+          if (!env[afl_environment_variable_len + 1]) {
+
+            /* Empty value (e.g. "AFL_INPUT_LEN_MIN="): get_afl_env() returns
+               NULL for it, so treat the variable as unset instead of passing
+               NULL to atoi()/strtoull()/strtol() below. */
+
+          } else if (!strncmp(env, "AFL_SKIP_CPUFREQ",
+
+                              afl_environment_variable_len)) {
 
             afl->afl_env.afl_skip_cpufreq =
                 get_afl_env(afl_environment_variables[i]) ? 1 : 0;
