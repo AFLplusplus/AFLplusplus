@@ -855,6 +855,11 @@ vp_dlopen() {
 # no-VP run is kept as the control that proves VP did the work.
 vp_quick_fuzz() {
 
+  test -n "$X86" || {
+    skip "quick fuzz: the 15 second test-vp solve is too slow off x86, skipping"
+    return
+  }
+
   local d="$WORK/quick"
   mkdir -p "$d/in"
   echo 00000000 >"$d/in/in"
