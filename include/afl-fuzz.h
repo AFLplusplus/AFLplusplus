@@ -340,6 +340,15 @@ struct queue_entry {
      flag instead of letting the favoured set grow monotonically. */
   u32 tightness_novel_cycle;            /* cycle when tightness_novel set   */
 
+  /* State fuzzing mode (-J). */
+  u32 op_count,                         /* operations performed, 0=unknown  */
+      shelf_cell;                       /* deep-input shelf cell            */
+
+  u8  shelf_member;                     /* witness of its shelf cell?       */
+  u32 hw_max;                           /* highest raw hit count it drove   */
+  u8  hw_only;                          /* saved for a high-water alone     */
+  u8  ijon_only;                        /* saved for an IJON_SET/_INC alone */
+
 };
 
 typedef struct {
@@ -611,7 +620,7 @@ typedef struct afl_env_vars {
       afl_final_sync, afl_ignore_seed_problems, afl_disable_redundant,
       afl_sha1_filenames, afl_no_sync, afl_no_fastresume, afl_force_fastresume,
       afl_forksrv_uid_set, afl_forksrv_gid_set, afl_frameshift_disabled,
-      afl_crash_traces, afl_starved_minimize_queue;
+      afl_crash_traces, afl_starved_minimize_queue, afl_time_accounting;
 
   u16 afl_forksrv_nb_supl_gids;
 
@@ -622,7 +631,8 @@ typedef struct afl_env_vars {
       *afl_testcache_entries, *afl_child_kill_signal, *afl_fsrv_kill_signal,
       *afl_target_env, *afl_persistent_record, *afl_exit_on_time;
 
-  s32 afl_pizza_mode, afl_ijon_history_limit;
+  s32 afl_pizza_mode, afl_ijon_history_limit, afl_watchdog_ms,
+      afl_state_admit_pct, afl_state_yield_pct, afl_ijon_admit_pct;
 
   uid_t afl_forksrv_uid;
 
@@ -1122,6 +1132,68 @@ typedef struct afl_state {
   s32 fr_fd;
 #endif
 
+  /* --- state fuzzing mode (-J), see docs/fuzzing_stateful_targets.md --- */
+
+#define STATE_MODE_DEEP 0x0001U     /* d - deep-input shelf                 */
+#define STATE_MODE_CONTRACT 0x0002U /* c - harness self-check at startup    */
+#define STATE_MODE_BENCH 0x0004U    /* b - one-shot cost benchmark          */
+#define STATE_MODE_WATCHDOG 0x0008U /* w - target-side hang watchdog        */
+#define STATE_MODE_HIWATER 0x0010U  /* m - hit-count high-water channel     */
+#define STATE_MODE_DEFAULT                                    \
+  (STATE_MODE_DEEP | STATE_MODE_CONTRACT | STATE_MODE_BENCH | \
+   STATE_MODE_HIWATER)
+
+#define STATE_SHELF_DEPTH_BUCKETS 8U /* deep-input shelf geometry: input    */
+#define STATE_SHELF_COST_BUCKETS 8U  /* length x exec cost, each entry      */
+#define STATE_SHELF_CELLS (STATE_SHELF_DEPTH_BUCKETS * STATE_SHELF_COST_BUCKETS)
+#define STATE_SHELF_WITNESSES 4U /* competing only in its own cell, this    */
+                                 /* many winners per cell                   */
+
+  u32 state_mode;                       /* STATE_MODE_* bitmask, 0 = off    */
+
+  u8 time_accounting,                   /* measure target vs total time     */
+      contract_checked,                 /* harness self-check has run       */
+      contract_failed,                  /* harness self-check found a diff  */
+      state_bench_done;                 /* cost benchmark has run           */
+
+  u8 trace_foreign; /* trace_bits holds someone else's run
+                       - set by every -J helper that
+                       executes the target outside the
+                       normal run-then-calibrate pairing  */
+
+  u64 target_exec_us,                   /* time spent inside the target     */
+      target_exec_cnt,                  /* executions it was measured over  */
+      slow_path_execs,                  /* executions spent off the hot loop*/
+      setup_cost_us, fork_cost_us,      /* item 4 benchmark results         */
+      prefix_cost_us;                   /* the same input, first half of ops*/
+
+  double prefix_share_pct;              /* prefix cost / whole cost, percent*/
+
+  u8 *hw_bits;                          /* per-edge hit-count high-water    */
+  u8  hw_admit_off;                     /* high-water may no longer save    */
+  u32 hw_min_count;                     /* smallest count worth crediting   */
+  u32 hw_growth_pct;                    /* growth a credit must show        */
+  u64 hw_only_admits,                   /* entries saved for high-water     */
+      hw_only_paid,                     /* of those, ones that found edges  */
+      hw_credits;                       /* slots credited over the run      */
+  u32 hw_slots;                         /* slots that ever carried a level  */
+  u32 hw_max_last;                      /* highest count of the last absorb */
+  u32 shelf_achieved_max;               /* largest achievement seen so far  */
+  u64 shelf_cost_max;                   /* slowest entry seen so far        */
+
+  u32 ijon_cov_bytes;                   /* coverage area of an IJON map     */
+  u8  ijon_only_new;                    /* last novelty was IJON_SET only   */
+  u8  ijon_admit_off;                   /* IJON_SET may no longer save      */
+  u64 ijon_only_admits,                 /* entries saved for IJON_SET alone */
+      ijon_only_paid;                   /* of those, ones that found edges  */
+
+  u32 contract_diff_edges,              /* edges differing in exec #1 vs #2 */
+      shelf_cells_used, shelf_members;
+
+  struct queue_entry **shelf;           /* STATE_SHELF_CELLS x WITNESSES    */
+  double              *shelf_avg_exec_us, *shelf_avg_len;
+  u32                 *shelf_count;
+
 } afl_state_t;
 
 struct custom_mutator {
@@ -1219,6 +1291,54 @@ struct custom_mutator {
    *         An empty or NULL return will result in a default description
    */
   const char *(*afl_custom_describe)(void *data, size_t max_description_len);
+
+  /**
+   * Report how much work an input does, for a harness that knows more about
+   * its own input than a byte string can express.
+   *
+   * Called once per queue entry, at calibration time, with the entry's bytes.
+   * The mutator reports how many operations the input performs; the deep-input
+   * shelf (-Jd) uses that as its achievement axis, where it would otherwise
+   * fall back to the input length.
+   *
+   * state_id is accepted for source compatibility and ignored - nothing
+   * consumes a state id any more.
+   *
+   * (Optional)
+   *
+   * @param[in] data pointer returned in afl_custom_init by this custom mutator
+   * @param[in] buf Buffer containing the test case
+   * @param[in] buf_size Size of the test case
+   * @param[out] ops Number of operations the input performs, 0 if unknown
+   * @param[out] state_id Ignored
+   * @return 1 if the values were filled in, 0 to say nothing about this input
+   */
+  u8 (*afl_custom_describe_state)(void *data, const u8 *buf, size_t buf_size,
+                                  u32 *ops, u32 *state_id);
+
+  /**
+   * Report where each operation of this input starts, so the fuzzer can say
+   * "this new input shares your first k operations, which end at byte b".
+   *
+   * Returns the total number of operations in buf. Writes ascending byte
+   * offsets into offsets: offsets[i] is the first byte of operation i, and
+   * offsets[n] is one past the last byte of the last operation when there is
+   * room for it. At most max_ops entries are written; the return value is the
+   * true total either way, so a caller can detect truncation. Return 0 to say
+   * nothing about this input.
+   *
+   * (Optional)
+   *
+   * @param[in] data pointer returned in afl_custom_init by this custom mutator
+   * @param[in] buf Buffer containing the test case
+   * @param[in] buf_size Size of the test case
+   * @param[out] offsets Byte offset of each operation, ascending
+   * @param[in] max_ops Entries available in offsets
+   * @return Total operations in buf, 0 to decline
+   */
+  u32 (*afl_custom_describe_state_ops)(void *data, const u8 *buf,
+                                       size_t buf_size, u32 *offsets,
+                                       u32 max_ops);
 
   /**
    * A post-processing function to use right before AFL writes the test case to
@@ -1403,6 +1523,9 @@ void destroy_custom_mutators(afl_state_t *);
 u8   trim_case_custom(afl_state_t *, struct queue_entry *q, u8 *in_buf,
                       struct custom_mutator *mutator, vp_trim_hooks_t *vp_hooks,
                       u64 *trim_start_us);
+void run_afl_custom_describe_state(afl_state_t *, struct queue_entry *, u8 *,
+                                   u32);
+u32  run_afl_custom_describe_state_ops(afl_state_t *, u8 *, u32, u32 *, u32);
 u8   run_afl_custom_queue_new_entry(afl_state_t *, struct queue_entry *, u8 *,
                                     u8 *);
 
@@ -1446,6 +1569,7 @@ void write_bitmap(afl_state_t *);
 u32  count_bits(afl_state_t *, u8 *);
 u32  count_bytes(afl_state_t *, u8 *);
 u32  count_non_255_bytes(afl_state_t *, u8 *);
+u32  count_cov_non_255_bytes(afl_state_t *, u8 *);
 void simplify_trace(afl_state_t *, u8 *);
 #ifdef WORD_SIZE_64
 void discover_word(u8 *ret, u64 *current, u64 *virgin);
@@ -1579,6 +1703,20 @@ fsrv_run_result_t fuzz_run_target(afl_state_t *, afl_forkserver_t *fsrv, u32);
 /* Fuzz one */
 
 u8 fuzz_one(afl_state_t *);
+
+/* State fuzzing (-J) */
+
+void state_alloc(afl_state_t *);
+void state_free(afl_state_t *);
+void state_startup_checks(afl_state_t *);
+u8   hw_frontier_check(afl_state_t *);
+void hw_absorb(afl_state_t *);
+void hw_admit_bound(afl_state_t *);
+void state_calibration_stats(afl_state_t *, struct queue_entry *);
+u32  state_shelf_cell(afl_state_t *, struct queue_entry *);
+void state_cost_bench(afl_state_t *);
+void state_contract_check(afl_state_t *);
+void ijon_admit_bound(afl_state_t *);
 
 /* Init */
 

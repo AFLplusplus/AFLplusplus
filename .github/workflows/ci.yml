@@ -43,7 +43,7 @@ jobs:
       - name: Check llvm passes
         run: make NO_QEMU=1 NO_UNICORN=1 NO_FRIDA=1 ASAN_BUILD=1 NO_NYX=1 LLVM_CONFIG=llvm-config-${{ matrix.version }} llvm-build-test || exit 1
       - name: run tests
-        run: sudo -E ./afl-system-config; make tests
+        run: sudo -E ./afl-system-config; make NO_QEMU=1 NO_UNICORN=1 NO_FRIDA=1 NO_NYX=1 LLVM_CONFIG=llvm-config-${{ matrix.version }} tests
   check-compiler-passes-new:
     runs-on: ubuntu-24.04
     strategy:
@@ -81,7 +81,7 @@ jobs:
       - name: Check llvm passes
         run: make NO_QEMU=1 NO_UNICORN=1 NO_FRIDA=1 ASAN_BUILD=1 NO_NYX=1 LLVM_CONFIG=llvm-config-${{ matrix.version }} llvm-build-test || exit 1
       - name: run tests
-        run: sudo -E ./afl-system-config; make tests
+        run: sudo -E ./afl-system-config; make NO_QEMU=1 NO_UNICORN=1 NO_FRIDA=1 NO_NYX=1 LLVM_CONFIG=llvm-config-${{ matrix.version }} tests
 
   check-gcc:
     strategy:
@@ -122,7 +122,7 @@ jobs:
           gcc-${{ matrix.gcc }} -Iinclude -Iinstrumentation -O3 -Wno-unused-result -fPIC \
             -c instrumentation/afl-compiler-rt.o.c -o afl-compiler-rt-gcc.o
       - name: run tests
-        run: sudo -E ./afl-system-config; make tests
+        run: sudo -E ./afl-system-config; CC=gcc-${{ matrix.gcc }} CXX=g++-${{ matrix.gcc }} make NO_QEMU=1 NO_UNICORN=1 NO_FRIDA=1 NO_NYX=1 LLVM_CONFIG=llvm-config-${{ matrix.llvm }} tests
 
   linux:
     runs-on: "${{ matrix.os }}"
@@ -147,7 +147,7 @@ jobs:
       - name: build afl++
         run: export NO_NYX=1; export ASAN_BUILD=1; export LLVM_CONFIG=llvm-config-15; make ASAN_BUILD=1 NO_NYX=1 LLVM_CONFIG=llvm-config-15 distrib
       - name: run tests
-        run: sudo -E ./afl-system-config; make tests
+        run: sudo -E ./afl-system-config; make NO_NYX=1 LLVM_CONFIG=llvm-config-15 tests
   macos:
     runs-on: macOS-latest
     env:

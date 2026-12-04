@@ -582,6 +582,46 @@ We add 4 byte for one u32 length field. */
    (see MAP_SIZE_ALLOCSHADOW_BYTES). */
 #define MAP_SIZE_ALLOCRECORDS 4096
 
+/* State fuzzing mode (-J). Internal constants of the mode are in afl-fuzz.h;
+   only the knobs worth changing are here. */
+
+#define POOL_MAX_OPS 1024U
+
+/* Executions sampled by the cost benchmark (-Jb) to time a full fork ... */
+#define STATE_BENCH_FORK_RUNS 200U
+
+/* ... and to time target setup alone */
+#define STATE_BENCH_SETUP_RUNS 20U
+
+/* Percent of the queue a save channel is allowed to have created on its own.
+   Past this the channel is resolving finer than it can pay for. */
+#define STATE_ADMIT_PCT 25U
+
+/* Hit count a slot must reach, and the growth over its own high-water mark it
+   must show, before the high-water channel (-Jm) credits it */
+#define HW_MIN_COUNT 8U
+#define HW_GROWTH_PCT 25U
+
+/* Queue entries needed before the share above means anything */
+#define STATE_ADMIT_MIN_ITEMS 200U
+
+/* Percent of channel-only entries that must have gone on to mother a coverage
+   find for the channel to be considered worth its cost. Above this the bound
+   leaves the channel alone however much of the queue it owns: a channel that
+   is producing finds is not too fine, it is expensive and working. */
+#define STATE_YIELD_PCT 10U
+
+/* Channel-only entries needed before that share means anything */
+#define STATE_YIELD_MIN_SAMPLE 50U
+
+/* Target-side hang watchdog (-J w). Turns a target that hangs where the
+   fuzzer timeout never fires into a SIGABRT that reproduces standalone.
+   Off by default: arming and disarming the timer costs a branch on the
+   persistent-mode hot path even when the watchdog is never used. Enabling
+   this requires recompiling both afl-fuzz and the target. */
+
+// #define AFL_TARGET_WATCHDOG
+
 /* Maximum allocator request size (keep well under INT_MAX): */
 
 #define MAX_ALLOC 0x40000000
