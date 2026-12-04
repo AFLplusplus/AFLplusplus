@@ -879,7 +879,11 @@ void print_suggested_envs(char *mispelled_env) {
     memcpy(reduced, env_name, start);
     if (end < env_name_len)
       memcpy(reduced + start, env_name + end, env_name_len - end);
-    reduced[env_name_len - end + start] = 0;
+    if (env_name_len + start >= end) {
+
+      reduced[env_name_len - end + start] = 0;
+
+    }
 
     for (j = 0; afl_environment_variables[j] != NULL; ++j) {
 
