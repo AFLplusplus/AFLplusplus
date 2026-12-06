@@ -105,9 +105,10 @@ void setup_custom_mutators(afl_state_t *afl) {
           afl->custom_mutators_count++;
           if (prev_mutator_count > afl->custom_mutators_count)
             FATAL("Maximum Custom Mutator count reached.");
-          fn_token = (u8 *)strsep((char **)&fn, ";:,");
 
         }
+
+        fn_token = (u8 *)strsep((char **)&fn, ";:,");
 
       }
 
