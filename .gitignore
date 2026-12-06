@@ -63,6 +63,7 @@ afl-lto.8
 afl-persistent-config.8
 afl-plot.8
 afl-qemu-trace
+afl-qemu-trace-*
 afl-qemu-bridge
 afl-showmap
 afl-showmap.8
