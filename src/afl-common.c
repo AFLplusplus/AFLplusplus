@@ -407,7 +407,7 @@ char **get_cs_argv(u8 *own_loc, u8 **target_path_p, int argc, char **argv) {
 
 /* Rewrite argv for QEMU. */
 
-static u8 *find_qemu_binary(u8 *own_loc);
+static u8 *find_qemu_binary(u8 *own_loc, u8 *target);
 
 char **get_qemu_argv(u8 *own_loc, u8 **target_path_p, int argc, char **argv) {
 
@@ -430,7 +430,7 @@ char **get_qemu_argv(u8 *own_loc, u8 **target_path_p, int argc, char **argv) {
 
   /* Now we need to actually find the QEMU binary to put in argv[0]. */
 
-  *target_path_p = new_argv[0] = find_qemu_binary(own_loc);
+  *target_path_p = new_argv[0] = find_qemu_binary(own_loc, *target_path_p);
   return new_argv;
 
 }
@@ -648,7 +648,53 @@ u8 *find_afl_binary(u8 *own_loc, u8 *fname) {
 
 }
 
-static u8 *find_qemu_binary(u8 *own_loc) {
+/* Name of the qemuafl CPU_TARGET that can run the ELF file fname, e.g. "i386"
+   for a 32-bit x86 binary. build_qemu_support.sh keeps a copy of every build
+   as afl-qemu-trace-<CPU_TARGET>. Returns NULL if fname is not an ELF file of
+   an architecture we know. */
+
+static const char *qemu_cpu_of_elf(u8 *fname) {
+
+  u8    hdr[20];
+  FILE *f = fopen((char *)fname, "rb");
+  u32   n;
+
+  if (!f) { return NULL; }
+  n = fread(hdr, 1, sizeof(hdr), f);
+  fclose(f);
+
+  if (n < sizeof(hdr) || memcmp(hdr, "\177ELF", 4)) { return NULL; }
+
+  u8  is64 = hdr[4] == 2;                                       /* EI_CLASS */
+  u8  big = hdr[5] == 2;                                         /* EI_DATA */
+  u16 machine = big ? (hdr[18] << 8) | hdr[19] : (hdr[19] << 8) | hdr[18];
+
+  switch (machine) {
+
+    case 3:                                                       /* EM_386 */
+      return "i386";
+    case 62:                                                   /* EM_X86_64 */
+      return "x86_64";
+    case 40:                                                      /* EM_ARM */
+      return big ? NULL : "arm";
+    case 183:                                                 /* EM_AARCH64 */
+      return big ? NULL : "aarch64";
+    case 8:                                                      /* EM_MIPS */
+      return is64 ? (big ? "mips64" : "mips64el") : (big ? "mips" : "mipsel");
+    case 20:                                                      /* EM_PPC */
+      return big ? "ppc" : NULL;
+    case 21:                                                    /* EM_PPC64 */
+      return big ? "ppc64" : "ppc64le";
+    case 243:                                                   /* EM_RISCV */
+      return big ? NULL : (is64 ? "riscv64" : "riscv32");
+
+  }
+
+  return NULL;
+
+}
+
+static u8 *find_qemu_binary(u8 *own_loc, u8 *target) {
 
   u8 *mode = getenv("AFL_QEMU_MODE");
   u8 *target_path = NULL;
@@ -657,19 +703,39 @@ static u8 *find_qemu_binary(u8 *own_loc) {
 
     target_path = find_afl_binary(own_loc, "afl-qemu-bridge");
 
-  } else if (mode && (!strcasecmp(mode, "trace") ||
-
-                      !strcasecmp(mode, "qemuafl"))) {
-
-    target_path = find_afl_binary(own_loc, "afl-qemu-trace");
-
   } else {
 
-    target_path = find_afl_binary_internal(own_loc, "afl-qemu-trace", 0);
+    /* Prefer the build made for the architecture of the target, so that
+       32-bit and 64-bit targets can be fuzzed side by side. */
+    const char *cpu = qemu_cpu_of_elf(target);
 
-    if (!target_path) {
+    if (cpu) {
 
-      target_path = find_afl_binary(own_loc, "afl-qemu-bridge");
+      u8 *name = alloc_printf("afl-qemu-trace-%s", cpu);
+      target_path = find_afl_binary_internal(own_loc, name, 0);
+      ck_free(name);
+
+    }
+
+    if (target_path) {
+
+      /* found the build for the target's architecture */
+
+    } else if (mode && (!strcasecmp(mode, "trace") ||
+
+                        !strcasecmp(mode, "qemuafl"))) {
+
+      target_path = find_afl_binary(own_loc, "afl-qemu-trace");
+
+    } else {
+
+      target_path = find_afl_binary_internal(own_loc, "afl-qemu-trace", 0);
+
+      if (!target_path) {
+
+        target_path = find_afl_binary(own_loc, "afl-qemu-bridge");
+
+      }
 
     }
 

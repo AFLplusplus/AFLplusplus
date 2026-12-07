@@ -26,7 +26,8 @@
 # afl-fuzz. 
 #
 # The modifications reside in patches/*. The standalone QEMU binary
-# will be written to ../afl-qemu-trace.
+# will be written to ../afl-qemu-trace and, so that builds for several
+# architectures can live side by side, to ../afl-qemu-trace-$CPU_TARGET.
 #
 
 QEMUAFL_VERSION="$(cat ./QEMUAFL_VERSION)"
@@ -289,11 +290,12 @@ echo "[+] Build process successful!"
 echo "[*] Copying binary..."
 
 cp -f "build/${CPU_TARGET}-linux-user/qemu-${CPU_TARGET}" "../../afl-qemu-trace" || exit 1
+cp -f "../../afl-qemu-trace" "../../afl-qemu-trace-${CPU_TARGET}" || exit 1
 
 cd ..
-ls -l ../afl-qemu-trace || exit 1
+ls -l ../afl-qemu-trace ../afl-qemu-trace-${CPU_TARGET} || exit 1
 
-echo "[+] Successfully created '../afl-qemu-trace'."
+echo "[+] Successfully created '../afl-qemu-trace' and '../afl-qemu-trace-${CPU_TARGET}'."
 
 if [ "$ORIG_CPU_TARGET" = "" ]; then
 
