@@ -2551,6 +2551,18 @@ void add_runtime(aflcc_state_t *aflcc) {
       insert_param(aflcc, "-ldl");
   #endif
 
+    /* QNX's qcc compiles for -fsanitize=... but does not link the sanitizer
+       runtimes itself. */
+    if (aflcc->target_qnx && !aflcc->shared_linking &&
+        !aflcc->partial_linking) {
+
+      if (aflcc->have_asan || getenv("AFL_USE_ASAN"))
+        insert_param(aflcc, "-lasan");
+      if (aflcc->have_ubsan || getenv("AFL_USE_UBSAN"))
+        insert_param(aflcc, "-lubsan");
+
+    }
+
   #if !defined(__APPLE__) && !defined(__sun)
     if (!aflcc->shared_linking && !aflcc->partial_linking)
       insert_object(aflcc, "dynamic_list.txt", "-Wl,--dynamic-list=%s", 0);
