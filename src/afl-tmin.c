@@ -297,7 +297,7 @@ static void at_exit_handler(void) {
   }
 
   afl_fsrv_killall();
-  if (remove_out_file) unlink(out_file);
+  if (remove_out_file && out_file) unlink(out_file);
 
   if (afl) {
 
