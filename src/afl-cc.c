@@ -199,6 +199,8 @@ typedef struct aflcc_state {
   u8  need_aflpplib;
   int passthrough;
 
+  u8 target_qnx;                       /* Cross-compiling for QNX (qcc)     */
+
 } aflcc_state_t;
 
 void aflcc_state_init(aflcc_state_t *, u8 *argv0);
@@ -1497,6 +1499,18 @@ void add_real_argv0(aflcc_state_t *aflcc) {
 
   }
 
+  /* QNX is always cross-compiled, so the host's #ifdefs say nothing about
+     the target: recognise QNX's compiler drivers (qcc, q++) and its gcc
+     (ntox86_64-gcc, x86_64-pc-nto-qnx8.0.0-gcc, ...) by name. */
+  u8 *cc_base = strrchr(compiler_path, '/');
+  cc_base = cc_base ? cc_base + 1 : compiler_path;
+  if (!strncmp(cc_base, "qcc", 3) || !strncmp(cc_base, "q++", 3) ||
+      !strncmp(cc_base, "nto", 3) || strstr(cc_base, "-nto-qnx")) {
+
+    aflcc->target_qnx = 1;
+
+  }
+
   u8 *cc_prefix = getenv("AFL_COMPILER_LAUNCHER");
   if (cc_prefix) {
 
@@ -2532,7 +2546,8 @@ void add_runtime(aflcc_state_t *aflcc) {
     // probe) and, under code coverage, dladdr(). On glibc < 2.34 these live in
     // a separate libdl, so we must link -ldl whenever the runtime object is
     // linked in (on newer glibc/musl this is a harmless empty stub).
-    if (!aflcc->shared_linking && !aflcc->partial_linking)
+    // QNX has dlsym() and dladdr() in libc and no libdl at all.
+    if (!aflcc->shared_linking && !aflcc->partial_linking && !aflcc->target_qnx)
       insert_param(aflcc, "-ldl");
   #endif
 
