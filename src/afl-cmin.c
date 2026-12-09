@@ -3004,11 +3004,16 @@ static void *collect_worker(void *arg) {
         u8 is_dir = 0;
         u8 is_reg = 0;
 
+        /* Not every system has d_type in struct dirent (QNX does not);
+           without it, always ask stat(). */
+#if defined(DT_DIR) && defined(DT_REG)
         if (entry->d_type == DT_DIR)
           is_dir = 1;
         else if (entry->d_type == DT_REG)
           is_reg = 1;
-        else if (entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK) {
+        else if (entry->d_type == DT_UNKNOWN || entry->d_type == DT_LNK)
+#endif
+        {
 
           /* Follow symlinks like afl-cmin.py does, cycles are caught by
              dir_already_seen() */

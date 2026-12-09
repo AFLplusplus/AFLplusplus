@@ -119,7 +119,7 @@ static inline void afl_sync_wake(void *uaddr) {
 
 }
 
-#elif !defined(__HAIKU__) && !defined(__OpenBSD__)
+#elif !defined(__HAIKU__) && !defined(__OpenBSD__) && !defined(__QNXNTO__)
   #include <sys/syscall.h>
 #endif
 #if !defined(__HAIKU__) && !defined(__OpenBSD__) && defined(SYS_writev)
@@ -4705,7 +4705,9 @@ static int area_is_valid(void *ptr, size_t len) {
   int saved_errno = errno;
 #ifdef __HAIKU__
   long r = _kern_write(__afl_dummy_fd[1], -1, ptr, len);
-#elif defined(__OpenBSD__)
+#elif defined(__OpenBSD__) || defined(__QNXNTO__)
+  /* no syscall(2) on these systems: write(2) still faults with EFAULT on
+     an unreadable buffer instead of crashing */
   long r = write(__afl_dummy_fd[1], ptr, len);
 #elif defined(AFL_PROBE_PIPE)
   /* A pipe write fails as a whole if any byte faults, so probe up to the page
