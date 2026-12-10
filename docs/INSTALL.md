@@ -218,3 +218,40 @@ export HOST_CC=cc
 
 Then build following the general Linux instructions.
 Finally, transfer the binaries to your iOS device.
+
+## QNX 8.0 on x86_64 and aarch64le
+
+QNX is cross-compiled from a Linux host with the QNX SDP 8.0. `afl-cc` and its
+GCC plugin run on the host; `afl-fuzz` and the other tools run on the QNX
+target. Source the SDK environment first:
+
+```shell
+source ~/qnx800/qnxsdp-env.sh
+```
+
+Host side: `afl-cc`, the GCC plugin built against the plugin headers of QNX's
+GCC, and the runtime built with `qcc` (shown for x86_64; for aarch64le use
+`ntoaarch64-gcc` and `gcc_ntoaarch64le`):
+
+```shell
+make -f GNUmakefile.llvm ./afl-cc
+make afl-showmap NO_PYTHON=1
+make -f GNUmakefile.gcc_plugin CC=ntox86_64-gcc CXX=g++ \
+  ./afl-gcc-pass.so ./afl-gcc-cmplog-pass.so ./afl-gcc-cmptrs-pass.so
+make -f GNUmakefile.gcc_plugin CC="qcc -Vgcc_ntox86_64" CPPFLAGS=-DUSEMMAP=1 \
+  ./afl-compiler-rt.o
+```
+
+Target side, in a separate clean tree (both builds write objects with the same
+names):
+
+```shell
+make SYS=QNX ARCH=x86_64 CC="qcc -Vgcc_ntox86_64" AFL_NO_X86=1 NO_PYTHON=1 \
+  afl-fuzz afl-showmap afl-tmin afl-analyze afl-gotcpu afl-cmin
+```
+
+Compile targets with `AFL_CC=qcc ./afl-gcc-fast -Vgcc_ntox86_64` (or
+`AFL_CXX=q++ ./afl-g++-fast`); `AFL_USE_ASAN=1` links the SDK's ASan runtime.
+On the target, run ASan builds with ASLR off (`on -ad ./afl-fuzz -m none ...`)
+and with the SDK's `libasan.so.8` on `LD_LIBRARY_PATH`. QNX has no SysV shared
+memory, so the QNX build always uses `USEMMAP` (`shm_open`).
