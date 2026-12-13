@@ -655,7 +655,7 @@ u8 *find_afl_binary(u8 *own_loc, u8 *fname) {
 
 static const char *qemu_cpu_of_elf(u8 *fname) {
 
-  u8    hdr[20];
+  u8    hdr[40];
   FILE *f = fopen((char *)fname, "rb");
   u32   n;
 
@@ -663,7 +663,7 @@ static const char *qemu_cpu_of_elf(u8 *fname) {
   n = fread(hdr, 1, sizeof(hdr), f);
   fclose(f);
 
-  if (n < sizeof(hdr) || memcmp(hdr, "\177ELF", 4)) { return NULL; }
+  if (n < 20 || memcmp(hdr, "\177ELF", 4)) { return NULL; }
 
   u8  is64 = hdr[4] == 2;                                       /* EI_CLASS */
   u8  big = hdr[5] == 2;                                         /* EI_DATA */
@@ -680,7 +680,18 @@ static const char *qemu_cpu_of_elf(u8 *fname) {
     case 183:                                                 /* EM_AARCH64 */
       return big ? NULL : "aarch64";
     case 8:                                                      /* EM_MIPS */
-      return is64 ? (big ? "mips64" : "mips64el") : (big ? "mips" : "mipsel");
+      if (is64) { return big ? "mips64" : "mips64el"; }
+      /* N32 is ELFCLASS32 too, told apart by EF_MIPS_ABI2 (0x20) in e_flags
+         (offset 36 in ELF32). qemuafl's mips and mipsn32 builds each refuse
+         the other ABI, so without e_flags we cannot pick either. */
+      if (n < 40) { return NULL; }
+      if ((big ? hdr[39] : hdr[36]) & 0x20) {
+
+        return big ? "mipsn32" : "mipsn32el";
+
+      }
+
+      return big ? "mips" : "mipsel";
     case 20:                                                      /* EM_PPC */
       return big ? "ppc" : NULL;
     case 21:                                                    /* EM_PPC64 */

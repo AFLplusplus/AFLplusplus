@@ -18,11 +18,14 @@ if ! [ -x "$AFL_DIR/afl-showmap" ]; then
 
 fi
 
-# elf_target <file> <EI_CLASS> <EI_DATA> <e_machine>, the last three as octal
-# escapes for printf. Little endian, only the start of an ELF header is needed.
+# elf_target <file> <EI_CLASS> <EI_DATA> <e_machine> [<e_flags>], the last
+# four as octal escapes for printf, in the byte order given by EI_DATA. Only
+# the start of an ELF header, up to e_flags, is needed.
 elf_target() {
 
   printf "\\177ELF$2$3\\001\\000\\000\\000\\000\\000\\000\\000\\000\\000\\002\\000$4\\001\\000\\000\\000" > "$1"
+  printf "\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000" >> "$1"
+  printf "${5:-\\000\\000\\000\\000}" >> "$1"
   chmod +x "$1"
 
 }
@@ -32,7 +35,8 @@ elf_target() {
 STUBS="$TEMP_DIR/stubs"
 mkdir "$STUBS"
 cp "$AFL_DIR/afl-showmap" "$STUBS/afl-showmap"
-for name in afl-qemu-trace afl-qemu-trace-i386 afl-qemu-trace-aarch64; do
+for name in afl-qemu-trace afl-qemu-trace-i386 afl-qemu-trace-aarch64 \
+            afl-qemu-trace-mipsel afl-qemu-trace-mipsn32; do
 
   printf '#!/bin/sh\nexit 1\n' > "$STUBS/$name"
   chmod +x "$STUBS/$name"
@@ -43,6 +47,9 @@ elf_target "$TEMP_DIR/t-i386" '\001' '\001' '\003\000'
 elf_target "$TEMP_DIR/t-x86_64" '\002' '\001' '\076\000'
 elf_target "$TEMP_DIR/t-aarch64" '\002' '\001' '\267\000'
 elf_target "$TEMP_DIR/t-mipsel" '\001' '\001' '\010\000'
+# MIPS N32 (EF_MIPS_ABI2 set in e_flags), little and big endian
+elf_target "$TEMP_DIR/t-mipsn32el" '\001' '\001' '\010\000' '\040\000\000\000'
+elf_target "$TEMP_DIR/t-mipsn32" '\001' '\002' '\000\010' '\000\000\000\040'
 printf '#!/bin/sh\nexit 0\n' > "$TEMP_DIR/t-script"
 chmod +x "$TEMP_DIR/t-script"
 
@@ -58,10 +65,16 @@ check() {
           -Q -o /dev/null -- "$TEMP_DIR/$target" 2>&1 |
         sed -n 's/.*Using QEMU binary: //p' | head -1)
   got="${got%%$'\033'*}"
-  got="${got##*/}"
-  if [ "$got" = "$expected" ]; then
+  if [ "${got##*/}" = "$expected" ]; then
 
     echo "OK: $target ($*) runs under $expected"
+
+  elif [ "$expected" = afl-qemu-trace ] && [ "${got%/*}" != "$STUBS" ] &&
+       [ "${got##*/}" = "afl-qemu-trace-${target#t-}" ]; then
+
+    # afl-showmap also searches BIN_PATH and PATH, so the helper for the
+    # target's architecture installed on this system is a correct pick.
+    echo "SKIP: $target ($*) runs under the installed $got"
 
   else
 
@@ -75,9 +88,12 @@ check() {
 check t-i386 afl-qemu-trace-i386 A=1
 check t-aarch64 afl-qemu-trace-aarch64 A=1
 check t-i386 afl-qemu-trace-i386 AFL_QEMU_MODE=trace
-# no afl-qemu-trace-x86_64 and no afl-qemu-trace-mipsel: use afl-qemu-trace
+check t-mipsel afl-qemu-trace-mipsel A=1
+check t-mipsn32 afl-qemu-trace-mipsn32 A=1
+# no afl-qemu-trace-x86_64 and no afl-qemu-trace-mipsn32el: use afl-qemu-trace,
+# and do not run an N32 target under the O32 afl-qemu-trace-mipsel
 check t-x86_64 afl-qemu-trace A=1
-check t-mipsel afl-qemu-trace A=1
+check t-mipsn32el afl-qemu-trace A=1
 # not an ELF file
 check t-script afl-qemu-trace A=1
 
