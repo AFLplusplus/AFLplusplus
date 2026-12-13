@@ -73,6 +73,16 @@ static inline long sys_futex(void *uaddr, int op, int val,
                              const struct timespec *timeout, void *uaddr2,
                              int val3) {
 
+  #ifdef __NR_futex_time64
+  /* On 32-bit platforms with a 64-bit time_t (e.g. musl), __NR_futex expects
+     a timespec with a 32-bit tv_sec. Use the time64 variant instead. */
+  if (sizeof(timeout->tv_sec) > sizeof(long)) {
+
+    return syscall(__NR_futex_time64, uaddr, op, val, timeout, uaddr2, val3);
+
+  }
+
+  #endif
   return syscall(__NR_futex, uaddr, op, val, timeout, uaddr2, val3);
 
 }
