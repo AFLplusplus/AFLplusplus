@@ -523,6 +523,9 @@ directory. This includes:
 - `peak_rss_mb`       - max rss usage reached during fuzzing in MB
 - `cpu_affinity`      - CPU core the fuzzer is bound to, or -1 if not bound
 - `edges_found`       - how many edges have been found
+- `cov_edges_found`   - the same over the coverage area alone; differs from
+                        `edges_found` only on an IJON build, whose map also
+                        holds the IJON areas
 - `total_edges`       - total number of edges in the coverage map
 - `var_byte_count`    - how many edges are non-deterministic
 - `havoc_expansion`   - current havoc expansion level (raised while no new coverage is found)
@@ -541,6 +544,60 @@ Additional entries appear only in specific modes: `extra_binary` and
 `total_execs` are emitted once per extra sanitizer binary (`-b` / `AFL_SAN_*`),
 giving each binary's path and its own execution count; `virgin_bytes` and
 `var_bytes` are emitted only when `AFL_DEBUG` is set (raw coverage dumps).
+
+`AFL_TIME_ACCOUNTING` adds these four:
+
+- `target_time_us`     - wall clock spent inside the target, microseconds
+- `target_time_pct`    - that as a share of the whole run
+- `us_per_exec_target` - average microseconds per execution, target only
+- `us_per_exec_total`  - average microseconds per execution, everything
+
+State fuzzing mode (`-J`, see
+[fuzzing_stateful_targets.md](fuzzing_stateful_targets.md)) adds these, each
+only when the part that produces it is enabled. The three `plugin_*` fields are
+the exception: they appear whenever a custom mutator reported an operation count
+for at least one queue entry, with or without `-J`.
+
+- `state_mode`         - the active `-J` letters
+- `slow_path_execs`    - executions spent on off-hot-loop state fuzzing work
+- `slow_path_pct`      - that as a share of all executions
+- `shelf_cells_used`   - occupied deep-input shelf cells
+- `shelf_members`      - queue entries protected as shelf witnesses
+- `contract_check`     - harness self-check: pass, fail or skipped
+- `contract_diff`      - edges differing between execution #1 and #2
+- `cost_fork_us`       - measured cost of fork + run, microseconds
+- `cost_setup_us`      - measured cost of a full process start, microseconds
+- `cost_prefix_us`     - measured cost of the input's first half of operations,
+                         microseconds; only with a mutator that reports
+                         operation boundaries
+- `cost_prefix_pct`    - that cost as a share of a whole forkserver execution
+- `hw_only_saves`      - queue entries saved for a hit-count high-water alone
+- `hw_only_paid`       - of those, the ones that went on to find coverage
+- `hw_credits`         - times a slot's high-water mark was raised
+- `hw_slots`           - map slots that ever carried a mark
+- `hw_admit_off`       - 1 once the high-water channel lost its licence to save
+- `plugin_described`   - queue entries carrying a mutator-reported operation count
+- `plugin_ops_avg`     - mean reported operation count over the corpus
+- `plugin_ops_max`     - largest reported operation count
+
+The six `ijon_*` fields below appear whenever the target is an IJON build, with
+or without `-J`:
+
+- `ijon_max_vars`      - IJON_MAX/IJON_MIN slots holding a stored input
+- `ijon_max_updates`   - times such a slot improved
+- `ijon_only_saves`    - queue entries saved for an IJON_SET/IJON_INC write alone
+- `ijon_only_paid`     - of those, the ones that went on to find coverage
+- `ijon_admit_off`     - 1 once that channel lost its licence to save
+- `ijon_replay_int`    - scheduling turns between two IJON_MAX replays
+
+Note that `stability` keeps its original meaning — one minus the cumulative
+union of every map byte ever seen to vary, over the whole corpus. It is not
+comparable between runs with different corpus sizes, and it is not comparable
+across an IJON boundary either, because `IJON_STATE()` mixes the situation into
+every later edge index. On an IJON build compare `cov_edges_found`, which counts
+the coverage area alone, rather than `edges_found`, which counts the whole map
+including the `IJON_SET`/`IJON_INC` area — see
+[fuzzing_stateful_targets.md](fuzzing_stateful_targets.md).
 
 `last_edge_execs` backs the execution-count based strategy switches: once the
 favored/covering seed set is exhausted (`pending_favs` reaches 0), staying stuck
