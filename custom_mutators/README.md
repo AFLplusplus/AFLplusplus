@@ -47,8 +47,6 @@ Read the README in the [Grammar-Mutator] repository on how to use it.
 
 [Grammar-Mutator]: https://github.com/AFLplusplus/Grammar-Mutator
 
-Note that this custom mutator is not very good though!
-
 ### afl-compiler-fuzzer
 
 In `./compiler_fuzzer` you find the mutators of
