@@ -200,6 +200,7 @@ typedef struct aflcc_state {
   int passthrough;
 
   u8 target_qnx;                       /* Cross-compiling for QNX (qcc)     */
+  u8 need_ubsan_rt;                    /* -fsanitize= names a UBSan check   */
 
 } aflcc_state_t;
 
@@ -1793,6 +1794,62 @@ static u8 fsanitize_fuzzer_comma(char *string) {
 
 }
 
+/* GCC's UndefinedBehaviorSanitizer checks, which -fsanitize= also accepts one
+   by one. Each of them calls into libubsan. */
+static const char *ubsan_checks[] = {
+
+    "undefined",
+    "shift",
+    "shift-exponent",
+    "shift-base",
+    "integer-divide-by-zero",
+    "unreachable",
+    "vla-bound",
+    "null",
+    "return",
+    "signed-integer-overflow",
+    "bounds",
+    "bounds-strict",
+    "alignment",
+    "object-size",
+    "float-divide-by-zero",
+    "float-cast-overflow",
+    "nonnull-attribute",
+    "returns-nonnull-attribute",
+    "bool",
+    "enum",
+    "vptr",
+    "pointer-overflow",
+    "builtin",
+    NULL
+
+};
+
+/* Returns 1 if the list in "-fsanitize=a,b,..." names a UBSan check. */
+static u8 fsanitize_has_ubsan_check(u8 *string) {
+
+  char *ptr = (char *)string + strlen("-fsanitize=");
+
+  while (*ptr) {
+
+    size_t len = strcspn(ptr, ",");
+
+    for (u32 i = 0; ubsan_checks[i]; ++i) {
+
+      if (strlen(ubsan_checks[i]) == len && !strncmp(ptr, ubsan_checks[i], len))
+        return 1;
+
+    }
+
+    ptr += len;
+    if (*ptr) { ++ptr; }
+
+  }
+
+  return 0;
+
+}
+
 /* Add params to link with libAFLDriver.a on request */
 static void add_aflpplib(aflcc_state_t *aflcc) {
 
@@ -1875,6 +1932,8 @@ param_st parse_fsanitize(aflcc_state_t *aflcc, u8 *cur_argv, u8 scan) {
     HAVE_SANITIZER_SCAN_KEEP(tsan, thread);
     HAVE_SANITIZER_SCAN_KEEP(lsan, leak);
     HAVE_SANITIZER_SCAN_KEEP(cfisan, cfi);
+
+    if (scan && fsanitize_has_ubsan_check(cur_argv)) aflcc->need_ubsan_rt = 1;
 
   }
 
@@ -2558,7 +2617,7 @@ void add_runtime(aflcc_state_t *aflcc) {
 
       if (aflcc->have_asan || getenv("AFL_USE_ASAN"))
         insert_param(aflcc, "-lasan");
-      if (aflcc->have_ubsan || getenv("AFL_USE_UBSAN"))
+      if (aflcc->have_ubsan || aflcc->need_ubsan_rt || getenv("AFL_USE_UBSAN"))
         insert_param(aflcc, "-lubsan");
 
     }
