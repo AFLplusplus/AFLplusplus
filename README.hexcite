@@ -98,9 +98,10 @@ ffmpeg (70,134) needs 131072; mutool (222,755) needs 262144.
 ## Troubleshooting
 
 * *"Old fork server model is used by the target"* - expected for ZAFL targets; harmless.
-* *Oracle forkserver fails to start* - the oracle trapped before its forkserver handshake, which
-  happens if `main`'s block is still patched. The seeds' coverage is restored before the oracle is
-  first started, so make sure the seeds run to `main` on the tracer.
+* *"N blocks run before the oracle's forkserver and stay unpatched"* - informational. Code that runs before
+  `main` (constructors, the start of `main`) executes once in the forkserver parent, and afl-fuzz clears the map before
+  each run, so the tracer never reports it. Before the oracle is first started HeXcite probes it with a bare
+  forkserver handshake and, if it dies, bisects the patched blocks to find and restore the ones responsible.
 * *Everything looks like a timeout / execs are very slow* - check `core_pattern`.
 * *Interrupts but no new paths* - see "Map size", and check `trace_nnbits`.
 

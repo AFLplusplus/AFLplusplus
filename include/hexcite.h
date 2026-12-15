@@ -33,6 +33,7 @@ typedef struct hexcite_state {
 
   u8 enabled;
   u8 oracle_running;  /* the oracle forkserver is currently up           */
+  u8 startup_checked;  /* blocks reached before the forkserver are restored */
 
   char *oracle_orig_path;  /* pristine oracle (AFL_HEXCITE_ORACLE)       */
   char *oracle_path;       /* patched working copy, in the output dir    */
@@ -48,6 +49,7 @@ typedef struct hexcite_state {
   u32  map_size;
   u32  blocks_total;
   u32  blocks_unpatched;
+  u32  blocks_startup;  /* restored because they run before the forkserver */
 
   /* stats */
   u64 oracle_intrpts;  /* oracle SIGTRAPs (guaranteed-new-block signals)       */
