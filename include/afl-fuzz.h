@@ -133,6 +133,7 @@
 
 #undef LIST_FOREACH                                 /* clashes with FreeBSD */
 #include "list.h"
+#include "hexcite.h"
 #ifndef SIMPLE_FILES
   #define CASE_PREFIX "id:"
 #else
@@ -906,6 +907,9 @@ typedef struct afl_state {
 
   /* afl_postprocess API - Now supported via custom mutators */
 
+  /* HeXcite: oracle/tracer fuzzing (see include/hexcite.h) */
+  hexcite_state_t hexcite;
+
   /* CmpLog */
 
   char            *cmplog_binary;
@@ -1575,6 +1579,13 @@ u8   calibrate_case(afl_state_t *, struct queue_entry *, u8 *, u32, u8);
 u8   trim_case(afl_state_t *, struct queue_entry *, u8 *);
 u8   common_fuzz_stuff(afl_state_t *, u8 *, u32);
 fsrv_run_result_t fuzz_run_target(afl_state_t *, afl_forkserver_t *fsrv, u32);
+
+/* afl-fuzz-hexcite.c */
+void              hexcite_init(afl_state_t *);
+void              hexcite_deinit(afl_state_t *);
+fsrv_run_result_t hexcite_run_target(afl_state_t *, u32 timeout);
+void              hexcite_on_new_coverage(afl_state_t *);
+void              hexcite_write_stats(afl_state_t *, FILE *);
 
 /* Fuzz one */
 

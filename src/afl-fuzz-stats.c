@@ -569,6 +569,8 @@ void write_stats_file(afl_state_t *afl, u32 t_bytes, double bitmap_cvg,
 
   fprintf(f, "starved_count     : %llu\n", afl->starved_count);
 
+  if (unlikely(afl->hexcite.enabled)) { hexcite_write_stats(afl, f); }
+
   if (unlikely(afl->afl_env.afl_starved_minimize_queue)) {
 
     fprintf(f, "starve_minimized  : %llu\n", afl->starved_minimize_count);

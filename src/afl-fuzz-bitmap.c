@@ -1311,6 +1311,10 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
 
     }
 
+    /* HeXcite: the shared map still holds the tracer's coverage of this
+       input; the blocks it reached no longer need an oracle breakpoint. */
+    if (unlikely(afl->hexcite.enabled)) { hexcite_on_new_coverage(afl); }
+
     /* Try to calibrate inline; this also calls update_bitmap_score() when
        successful. */
     u8 *use_mem = mem;

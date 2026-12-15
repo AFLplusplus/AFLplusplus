@@ -799,6 +799,11 @@ checks or alter some of the more exotic semantics of the tool:
     want AFL++ to spend too much time classifying that stuff and just rapidly
     put all timeouts in that bin.
 
+  - `AFL_HEXCITE_ORACLE` and `AFL_HEXCITE_BBMAP` enable HeXcite's oracle/tracer
+    fuzzing: the path of the interrupt-patched oracle binary and of the block map
+    produced by `hexcite-mapper.py`. The binary on the command line is the tracer.
+    See [hexcite.md](hexcite.md).
+
   - If you are Jakub, you may need `AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES`.
     Others need not apply, unless they also want to disable the
     `/proc/sys/kernel/core_pattern` check.
