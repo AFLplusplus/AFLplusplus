@@ -676,9 +676,9 @@ static const char *qemu_cpu_of_elf(u8 *fname) {
     case 62:                                                   /* EM_X86_64 */
       return "x86_64";
     case 40:                                                      /* EM_ARM */
-      return big ? NULL : "arm";
+      return big ? "armeb" : "arm";
     case 183:                                                 /* EM_AARCH64 */
-      return big ? NULL : "aarch64";
+      return big ? "aarch64_be" : "aarch64";
     case 8:                                                      /* EM_MIPS */
       if (is64) { return big ? "mips64" : "mips64el"; }
       /* N32 is ELFCLASS32 too, told apart by EF_MIPS_ABI2 (0x20) in e_flags

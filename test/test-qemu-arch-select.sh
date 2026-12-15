@@ -36,7 +36,8 @@ STUBS="$TEMP_DIR/stubs"
 mkdir "$STUBS"
 cp "$AFL_DIR/afl-showmap" "$STUBS/afl-showmap"
 for name in afl-qemu-trace afl-qemu-trace-i386 afl-qemu-trace-aarch64 \
-            afl-qemu-trace-mipsel afl-qemu-trace-mipsn32; do
+            afl-qemu-trace-mipsel afl-qemu-trace-mipsn32 \
+            afl-qemu-trace-armeb afl-qemu-trace-aarch64_be; do
 
   printf '#!/bin/sh\nexit 1\n' > "$STUBS/$name"
   chmod +x "$STUBS/$name"
@@ -47,6 +48,9 @@ elf_target "$TEMP_DIR/t-i386" '\001' '\001' '\003\000'
 elf_target "$TEMP_DIR/t-x86_64" '\002' '\001' '\076\000'
 elf_target "$TEMP_DIR/t-aarch64" '\002' '\001' '\267\000'
 elf_target "$TEMP_DIR/t-mipsel" '\001' '\001' '\010\000'
+# big-endian ARM and AArch64
+elf_target "$TEMP_DIR/t-armeb" '\001' '\002' '\000\050'
+elf_target "$TEMP_DIR/t-aarch64_be" '\002' '\002' '\000\267'
 # MIPS N32 (EF_MIPS_ABI2 set in e_flags), little and big endian
 elf_target "$TEMP_DIR/t-mipsn32el" '\001' '\001' '\010\000' '\040\000\000\000'
 elf_target "$TEMP_DIR/t-mipsn32" '\001' '\002' '\000\010' '\000\000\000\040'
@@ -90,6 +94,8 @@ check t-aarch64 afl-qemu-trace-aarch64 A=1
 check t-i386 afl-qemu-trace-i386 AFL_QEMU_MODE=trace
 check t-mipsel afl-qemu-trace-mipsel A=1
 check t-mipsn32 afl-qemu-trace-mipsn32 A=1
+check t-armeb afl-qemu-trace-armeb A=1
+check t-aarch64_be afl-qemu-trace-aarch64_be A=1
 # no afl-qemu-trace-x86_64 and no afl-qemu-trace-mipsn32el: use afl-qemu-trace,
 # and do not run an N32 target under the O32 afl-qemu-trace-mipsel
 check t-x86_64 afl-qemu-trace A=1
