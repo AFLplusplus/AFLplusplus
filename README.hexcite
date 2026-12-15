@@ -66,6 +66,31 @@ Environment variables:
 
 HeXcite is off unless `AFL_HEXCITE_ORACLE` is set.
 
+### Modes: `id` and `trap`
+
+`AFL_HEXCITE_MODE` selects how the oracle's findings are used:
+
+* `id` (default) - the original HeXcite design. An oracle SIGTRAP only says "something new"; the
+  tracer re-runs the input, and the blocks its map reports (by trace-map id) are restored in the
+  oracle. Every block needs its own id, so the map size must be at least the block count
+  (see "Map size"); afl-fuzz refuses a block map in which ids are shared.
+* `trap` - the oracle reports *which* block it reached. `libhexcite_trap.so` (built with
+  afl-fuzz, found next to it or via `AFL_HEXCITE_TRAP_LIB`) is injected into the oracle with
+  `LD_PRELOAD`. Its SIGTRAP handler puts the block's original byte back (in that process only),
+  logs the block's address in shared memory and resumes, so the run finishes normally. afl-fuzz
+  restores the logged blocks in the oracle file and keeps the input whatever the tracer's map says.
+  Blocks are identified by address, so shared ids are harmless to the oracle; the tracer's map is
+  merely coarser. The cost is one extra shared-memory read per run, and the oracle restart per
+  new-block input both modes already pay. Startup code that runs before the oracle's forkserver
+  needs no special handling. The oracle must be non-PIE. The library also keeps programs from
+  blocking SIGTRAP (liblzma blocks every signal in its worker threads, which would otherwise kill
+  the oracle with an unhandleable SIGTRAP; `trap_unhandled` counts any remaining case).
+
+Both modes use the same rewritten binaries, so they can be compared on identical inputs. For a
+build with colliding ids, rewrite with `zafl.sh --block-id-collisions warn` (the default) and use
+`trap`; for `id` use `--block-id-collisions error`, which fails the rewrite instead of producing an
+oracle that silently misses blocks. `zax.map` lists every block in both cases.
+
 ### Map size
 
 ZAFL numbers blocks with a counter modulo the map size (default 65,536). A binary with more
@@ -94,6 +119,10 @@ ffmpeg (70,134) needs 131072; mutool (222,755) needs 262144.
 | `trace_execs`, `trace_tmouts` | tracer re-runs and their timeouts |
 | `trace_nnbits` | oracle trapped but the tracer saw no unseen block. Should be tiny relative to `oracle_intrpts`; large values mean block-id collisions, nondeterminism or a mapping error |
 | `oracle_restarts` | times the oracle was restarted after restoring blocks |
+| `hexcite_mode` | `id` or `trap` |
+| `trap_hits` | trap mode: blocks the oracle reported as newly reached |
+| `trap_stray` | trap mode: logged addresses that are not in the block map (should be 0) |
+| `trap_unhandled` | trap mode: oracle runs that still died of SIGTRAP (should be 0) |
 
 ## Troubleshooting
 

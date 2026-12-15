@@ -26,6 +26,7 @@
 
 #include "types.h"
 #include "forkserver.h"
+#include "hexcite-hits.h"
 
 #define HEXCITE_MAX_MOD_BYTES 8
 
@@ -34,6 +35,22 @@ typedef struct hexcite_state {
   u8 enabled;
   u8 oracle_running;  /* the oracle forkserver is currently up           */
   u8 startup_checked;  /* blocks reached before the forkserver are restored */
+
+  /* Trap mode (AFL_HEXCITE_MODE=trap): the oracle's SIGTRAPs are caught by an
+     LD_PRELOAD library, which logs the address of every block reached for
+     the first time and lets the run finish. Blocks are identified by address,
+     not trace-map id, so shared ids do not matter. */
+  u8   trap_mode;
+  u8   warmed;          /* the queue has been run once on the oracle        */
+  u8   force_save;      /* the last run reached new blocks: keep the input  */
+  char *trap_lib;       /* path of libhexcite_trap.so                       */
+  struct hexcite_hits *hits;
+  int  hits_shmid;
+  u32  hits_consumed;   /* log entries already processed                    */
+  struct hexcite_addr { u64 addr; u32 idx; } *by_addr;  /* sorted, lookup    */
+  u64 *block_va;        /* trap mode: patched address per block index      */
+  u8  *pending;         /* hit, restore at the next opportunity             */
+  u32  pending_count;
 
   char *oracle_orig_path;  /* pristine oracle (AFL_HEXCITE_ORACLE)       */
   char *oracle_path;       /* patched working copy, in the output dir    */
@@ -47,6 +64,7 @@ typedef struct hexcite_state {
   u8  *mod_bytes;                         /* mod_len bytes each, stride MAX_MOD    */
   u8  *unpatched;                         /* already restored in the oracle        */
   u32  map_size;
+  u32  nidx;            /* entries in the per-block arrays: map_size in id mode */
   u32  blocks_total;
   u32  blocks_unpatched;
   u32  blocks_startup;  /* restored because they run before the forkserver */
@@ -58,6 +76,9 @@ typedef struct hexcite_state {
   u64 trace_tmouts;    /* tracer timeouts                                      */
   u64 trace_nnbits;    /* oracle trapped but the tracer saw no unseen block    */
   u64 oracle_restarts;
+  u64 trap_hits;       /* trap mode: new blocks logged by the oracle           */
+  u64 trap_unhandled;  /* trap mode: oracle runs that died of SIGTRAP anyway   */
+  u64 trap_stray;      /* trap mode: logged addresses not in the block map     */
 
 } hexcite_state_t;
 

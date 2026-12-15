@@ -16,6 +16,7 @@
 
 #include "afl-fuzz.h"
 #include <elf.h>
+#include <sys/shm.h>
 
 /* ---- helpers ---------------------------------------------------------- */
 
@@ -52,6 +53,7 @@ typedef struct {
 
   Elf64_Phdr *ph;
   int         n;
+  u16         type;
 
 } hexcite_phdrs_t;
 
@@ -80,6 +82,7 @@ static void hexcite_load_phdrs(const char *path, hexcite_phdrs_t *p) {
   }
 
   p->n = eh.e_phnum;
+  p->type = eh.e_type;
   fclose(f);
 
 }
@@ -141,9 +144,46 @@ static void hexcite_start_oracle(afl_state_t *afl) {
   h->oracle.map_size = afl->fsrv.map_size;
   h->oracle.real_map_size = afl->fsrv.real_map_size;
 
+  char *old_preload = NULL;
+
+  if (h->trap_mode) {
+
+    /* Only the oracle gets the library: set the environment around its start
+       and put it back, so the tracer's forkservers never see it. */
+    char *cur = getenv("LD_PRELOAD");
+    old_preload = cur ? ck_strdup(cur) : NULL;
+    char *both = cur ? alloc_printf("%s:%s", h->trap_lib, cur)
+                     : alloc_printf("%s", h->trap_lib);
+    char *shmid = alloc_printf("%d", h->hits_shmid);
+    setenv("LD_PRELOAD", both, 1);
+    setenv("AFL_HEXCITE_TRAP_HITS", shmid, 1);
+    setenv("AFL_HEXCITE_TRAP_ORIG", h->oracle_orig_path, 1);
+    ck_free(both);
+    ck_free(shmid);
+
+  }
+
   afl_fsrv_start(&h->oracle, afl->argv, &afl->stop_soon,
                  afl->afl_env.afl_debug_child);
   h->oracle_running = 1;
+
+  if (h->trap_mode) {
+
+    if (old_preload) {
+
+      setenv("LD_PRELOAD", old_preload, 1);
+      ck_free(old_preload);
+
+    } else {
+
+      unsetenv("LD_PRELOAD");
+
+    }
+
+    unsetenv("AFL_HEXCITE_TRAP_HITS");
+    unsetenv("AFL_HEXCITE_TRAP_ORIG");
+
+  }
 
 }
 
@@ -410,6 +450,148 @@ static void hexcite_find_startup_blocks(afl_state_t *afl) {
 
 }
 
+
+/* ---- trap mode -------------------------------------------------------- */
+
+static int hexcite_addr_cmp(const void *a, const void *b) {
+
+  u64 x = ((const struct hexcite_addr *)a)->addr;
+  u64 y = ((const struct hexcite_addr *)b)->addr;
+  return x < y ? -1 : x > y;
+
+}
+
+/* Read the hits logged by the oracle since the last call and mark the blocks
+   they name as pending. The log only grows, so nothing needs resetting. */
+
+static void hexcite_trap_collect(hexcite_state_t *h) {
+
+  u32 cnt = __atomic_load_n(&h->hits->count, __ATOMIC_ACQUIRE);
+  if (cnt > HEXCITE_HITS_CAP) { cnt = HEXCITE_HITS_CAP; }
+
+  for (; h->hits_consumed < cnt; h->hits_consumed++) {
+
+    u64 va = __atomic_load_n(&h->hits->addr[h->hits_consumed], __ATOMIC_ACQUIRE);
+    if (!va) { continue; }  /* the process died before it stored it */
+
+    struct hexcite_addr  key = {va, 0};
+    struct hexcite_addr *e =
+        bsearch(&key, h->by_addr, h->blocks_total, sizeof(key), hexcite_addr_cmp);
+
+    if (!e) {
+
+      ++h->trap_stray;
+      continue;
+
+    }
+
+    if (!h->unpatched[e->idx] && !h->pending[e->idx]) {
+
+      h->pending[e->idx] = 1;
+      ++h->pending_count;
+
+    }
+
+  }
+
+}
+
+/* Restore the original bytes of every pending block in the oracle file. The
+   oracle is stopped (restarted lazily). Returns the number of blocks. */
+
+static u32 hexcite_trap_apply(hexcite_state_t *h) {
+
+  u32 done = 0;
+  if (!h->pending_count) { return 0; }
+
+  if (h->oracle_running) { hexcite_stop_oracle(h); }
+
+  s32 vfd = open(h->oracle_orig_path, O_RDONLY);
+  if (vfd < 0) { PFATAL("HeXcite: unable to open '%s'", h->oracle_orig_path); }
+  s32 ofd = hexcite_open_oracle_rw(h);
+
+  for (u32 i = 1; i < h->nidx; i++) {
+
+    if (!h->pending[i]) { continue; }
+
+    u8 orig[HEXCITE_MAX_MOD_BYTES];
+    u8 len = h->mod_len[i];
+
+    if (pread(vfd, orig, len, h->file_off[i]) != len ||
+        pwrite(ofd, orig, len, h->file_off[i]) != len) {
+
+      PFATAL("HeXcite: unable to restore block %u", i);
+
+    }
+
+    h->pending[i] = 0;
+    h->unpatched[i] = 1;
+    ++h->blocks_unpatched;
+    ++done;
+
+  }
+
+  close(vfd);
+  close(ofd);
+  h->pending_count = 0;
+  h->trap_hits += done;
+  ++h->oracle_restarts;
+  return done;
+
+}
+
+/* Start the oracle. Blocks reached before its forkserver handshake (startup
+   code) are logged by the parent; restore them and start again until a start
+   is quiet, so they cost nothing later. */
+
+static void hexcite_trap_start(afl_state_t *afl) {
+
+  hexcite_state_t *h = &afl->hexcite;
+
+  for (u32 tries = 0; tries < 16; tries++) {
+
+    hexcite_start_oracle(afl);
+    hexcite_trap_collect(h);
+    if (!h->pending_count) { return; }
+    hexcite_trap_apply(h);
+
+  }
+
+  hexcite_start_oracle(afl);
+
+}
+
+/* The seeds (and anything else already queued) are not new. Run each of them
+   once through the oracle so the blocks they reach are restored before the
+   first mutated input is judged, then put the current input back. */
+
+static void hexcite_trap_warmup(afl_state_t *afl, u8 *cur_buf, u32 cur_len,
+                                u32 timeout) {
+
+  hexcite_state_t *h = &afl->hexcite;
+
+  hexcite_trap_start(afl);
+
+  for (u32 i = 0; i < afl->queued_items && !afl->stop_soon; i++) {
+
+    struct queue_entry *q = afl->queue_buf[i];
+    if (q->disabled) { continue; }
+
+    u8 *buf = queue_testcase_get(afl, q);
+    if (write_to_testcase(afl, (void **)&buf, q->len, 0) == 0) { continue; }
+    fuzz_run_target(afl, &h->oracle, timeout);
+    hexcite_trap_collect(h);
+
+  }
+
+  hexcite_trap_apply(h);
+  h->trap_hits = 0;  /* not discoveries; they are the seeds' coverage */
+  hexcite_trap_start(afl);
+
+  write_to_testcase(afl, (void **)&cur_buf, cur_len, 0);
+
+}
+
 /* ---- public interface ------------------------------------------------- */
 
 /* Called once, after the main forkserver is up and the map size is final. */
@@ -436,30 +618,63 @@ void hexcite_init(afl_state_t *afl) {
 
   }
 
+  char *mode = getenv("AFL_HEXCITE_MODE");
+  if (mode && !strcmp(mode, "trap")) {
+
+    h->trap_mode = 1;
+
+  } else if (mode && strcmp(mode, "id")) {
+
+    FATAL("AFL_HEXCITE_MODE must be 'id' (default) or 'trap'");
+
+  }
+
   h->enabled = 1;
   h->oracle_orig_path = ck_strdup(orc);
   h->bbmap_path = ck_strdup(bbm);
   h->oracle_path = alloc_printf("%s/hexcite_oracle", afl->out_dir);
   h->map_size = afl->fsrv.map_size;
 
-  ACTF("HeXcite: setting up oracle '%s'...", orc);
+  ACTF("HeXcite: setting up oracle '%s' (%s mode)...", orc,
+       h->trap_mode ? "trap" : "id");
   hexcite_copy_file(orc, h->oracle_path, 0777);
-
-  h->file_off = ck_alloc(sizeof(s64) * h->map_size);
-  h->mod_len = ck_alloc(h->map_size);
-  h->mod_bytes = ck_alloc((size_t)h->map_size * HEXCITE_MAX_MOD_BYTES);
-  h->unpatched = ck_alloc(h->map_size);
-  for (u32 i = 0; i < h->map_size; i++) { h->file_off[i] = -1; }
-
-  hexcite_phdrs_t ph;
-  hexcite_load_phdrs(orc, &ph);
 
   /* Block map lines: TRACE_ID, BLOCK_ADDR, MOD_ADDR, MOD_LEN, MOD_BYTES */
   FILE *f = fopen(bbm, "r");
   if (!f) { PFATAL("HeXcite: unable to open block map '%s'", bbm); }
 
   char line[512];
-  u32  skipped = 0;
+
+  /* The per-block arrays are indexed by trace-map id in id mode. In trap mode
+     the id is not used, so a block's index is its row in the map. */
+  h->nidx = h->map_size;
+  if (h->trap_mode) {
+
+    u32 rows = 0;
+    while (fgets(line, sizeof(line), f)) { rows += (line[0] != '#'); }
+    rewind(f);
+    h->nidx = rows + 1;
+
+  }
+
+  h->file_off = ck_alloc(sizeof(s64) * h->nidx);
+  h->mod_len = ck_alloc(h->nidx);
+  h->mod_bytes = ck_alloc((size_t)h->nidx * HEXCITE_MAX_MOD_BYTES);
+  h->unpatched = ck_alloc(h->nidx);
+  if (h->trap_mode) { h->block_va = ck_alloc(sizeof(u64) * h->nidx); }
+  for (u32 i = 0; i < h->nidx; i++) { h->file_off[i] = -1; }
+
+  hexcite_phdrs_t ph;
+  hexcite_load_phdrs(orc, &ph);
+
+  if (h->trap_mode && ph.type != ET_EXEC) {
+
+    FATAL("HeXcite trap mode needs a non-PIE oracle (ET_EXEC); '%s' is not",
+          orc);
+
+  }
+
+  u32 skipped = 0, shared_ids = 0, next_idx = 1;
   while (fgets(line, sizeof(line), f)) {
 
     unsigned int id, modlen;
@@ -475,7 +690,8 @@ void hexcite_init(afl_state_t *afl) {
     }
 
     s64 off = hexcite_va_to_off(&ph, mod_addr);
-    if (id == 0 || id >= h->map_size || off < 0 || modlen == 0 ||
+    if (h->trap_mode) { id = next_idx; }
+    if (id == 0 || id >= h->nidx || off < 0 || modlen == 0 ||
         modlen > HEXCITE_MAX_MOD_BYTES) {
 
       ++skipped;
@@ -495,9 +711,20 @@ void hexcite_init(afl_state_t *afl) {
 
     if (n != modlen) { ++skipped; continue; }
 
-    if (h->file_off[id] < 0) { ++h->blocks_total; }
+    if (h->file_off[id] < 0) {
+
+      ++h->blocks_total;
+
+    } else {
+
+      ++shared_ids;  /* id mode: another block already owns this id */
+
+    }
+
     h->file_off[id] = off;
     h->mod_len[id] = modlen;
+    if (h->trap_mode) { h->block_va[id] = mod_addr; }
+    if (h->trap_mode) { ++next_idx; }
 
   }
 
@@ -505,6 +732,15 @@ void hexcite_init(afl_state_t *afl) {
   ck_free(ph.ph);
 
   if (!h->blocks_total) { FATAL("HeXcite: no usable blocks in '%s'", bbm); }
+  if (shared_ids) {
+
+    FATAL("HeXcite: %u blocks in '%s' share a trace-map id with another "
+          "block, so id mode would patch the wrong blocks. Rewrite with a "
+          "larger zafl.sh -Z (and AFL_MAP_SIZE), or use AFL_HEXCITE_MODE=trap.",
+          shared_ids, bbm);
+
+  }
+
   if (skipped) {
 
     WARNF("HeXcite: skipped %u block map entries (out of range or unmapped)",
@@ -514,7 +750,7 @@ void hexcite_init(afl_state_t *afl) {
 
   /* Write the interrupt bytes into the working oracle. */
   s32 ofd = hexcite_open_oracle_rw(h);
-  for (u32 i = 1; i < h->map_size; i++) {
+  for (u32 i = 1; i < h->nidx; i++) {
 
     if (h->file_off[i] < 0) { continue; }
     u8 len = h->mod_len[i];
@@ -528,6 +764,56 @@ void hexcite_init(afl_state_t *afl) {
   }
 
   close(ofd);
+
+  if (h->trap_mode) {
+
+    h->pending = ck_alloc(h->nidx);
+    h->by_addr = ck_alloc(sizeof(struct hexcite_addr) * h->blocks_total);
+
+    /* sorted block addresses, for finding which block a logged hit is */
+    u32 n = 0;
+    for (u32 i = 1; i < h->nidx; i++) {
+
+      if (h->file_off[i] < 0) { continue; }
+      h->by_addr[n].addr = h->block_va[i];
+      h->by_addr[n].idx = i;
+      ++n;
+
+    }
+
+    qsort(h->by_addr, n, sizeof(struct hexcite_addr), hexcite_addr_cmp);
+
+    h->hits_shmid = shmget(IPC_PRIVATE, sizeof(struct hexcite_hits),
+                           IPC_CREAT | IPC_EXCL | 0600);
+    if (h->hits_shmid < 0) { PFATAL("HeXcite: shmget() failed"); }
+    h->hits = shmat(h->hits_shmid, NULL, 0);
+    if (h->hits == (void *)-1) { PFATAL("HeXcite: shmat() failed"); }
+
+    char *lib = getenv("AFL_HEXCITE_TRAP_LIB");
+    if (lib) {
+
+      h->trap_lib = ck_strdup(lib);
+
+    } else {
+
+      char  self[4096];
+      ssize_t l = readlink("/proc/self/exe", self, sizeof(self) - 1);
+      if (l <= 0) { FATAL("HeXcite: set AFL_HEXCITE_TRAP_LIB"); }
+      self[l] = 0;
+      char *slash = strrchr(self, '/');
+      if (slash) { *slash = 0; }
+      h->trap_lib = alloc_printf("%s/libhexcite_trap.so", self);
+
+    }
+
+    if (access(h->trap_lib, R_OK)) {
+
+      FATAL("HeXcite trap mode: cannot read '%s' (build it with make, or set "
+            "AFL_HEXCITE_TRAP_LIB)", h->trap_lib);
+
+    }
+
+  }
 
   /* The oracle gets its own forkserver, sharing the tracer's trace map. It is
      started lazily, after the seeds have been run on the tracer and the
@@ -554,6 +840,17 @@ void hexcite_deinit(afl_state_t *afl) {
   ck_free(h->mod_len);
   ck_free(h->mod_bytes);
   ck_free(h->unpatched);
+  if (h->trap_mode) {
+
+    shmdt(h->hits);
+    shmctl(h->hits_shmid, IPC_RMID, NULL);
+    ck_free(h->by_addr);
+    ck_free(h->block_va);
+    ck_free(h->pending);
+    ck_free(h->trap_lib);
+
+  }
+
   ck_free(h->oracle_orig_path);
   ck_free(h->oracle_path);
   ck_free(h->bbmap_path);
@@ -564,11 +861,26 @@ void hexcite_deinit(afl_state_t *afl) {
 /* Run one input. Replaces fuzz_run_target(&afl->fsrv) in common_fuzz_stuff().
    The input has already been written to the test case file. */
 
-fsrv_run_result_t hexcite_run_target(afl_state_t *afl, u32 timeout) {
+fsrv_run_result_t hexcite_run_target(afl_state_t *afl, u8 *buf, u32 len,
+                                     u32 timeout) {
 
   hexcite_state_t *h = &afl->hexcite;
+  u32              new_blocks = 0;
 
-  if (unlikely(!h->oracle_running)) {
+  h->force_save = 0;
+
+  if (h->trap_mode) {
+
+    if (unlikely(!h->warmed)) {
+
+      h->warmed = 1;
+      hexcite_trap_warmup(afl, buf, len, timeout);
+
+    }
+
+    if (unlikely(!h->oracle_running)) { hexcite_trap_start(afl); }
+
+  } else if (unlikely(!h->oracle_running)) {
 
     /* Everything the seeds (and anything queued so far) covered no longer
        needs a breakpoint. */
@@ -589,7 +901,33 @@ fsrv_run_result_t hexcite_run_target(afl_state_t *afl, u32 timeout) {
 
   if (afl->stop_soon) { return fault; }
 
-  if (likely(fault != FSRV_RUN_CRASH)) {
+  if (h->trap_mode) {
+
+    /* The oracle logged the blocks it reached for the first time; the run
+       itself went on to a normal end. Restore them now, so nothing else
+       re-reaches them, and keep this input whatever the tracer says. */
+    hexcite_trap_collect(h);
+    new_blocks = hexcite_trap_apply(h);
+    if (new_blocks) { ++h->oracle_intrpts; }
+    h->force_save = new_blocks != 0;
+
+  }
+
+  if (unlikely(h->trap_mode && fault == FSRV_RUN_CRASH &&
+               h->oracle.last_kill_signal == SIGTRAP)) {
+
+    /* The library could not take the trap (the program replaced the handler
+       or the signal was blocked another way). The block stays patched. */
+    if (!h->trap_unhandled++) {
+
+      WARNF("HeXcite trap mode: the oracle died of an unhandled SIGTRAP; "
+            "that block cannot be restored");
+
+    }
+
+  }
+
+  if (likely(fault != FSRV_RUN_CRASH && !new_blocks)) {
 
     /* OK: nothing new. Timeout/errors: reported as they are. */
     if (fault == FSRV_RUN_OK || fault == FSRV_RUN_TMOUT) {
@@ -602,16 +940,17 @@ fsrv_run_result_t hexcite_run_target(afl_state_t *afl, u32 timeout) {
 
   }
 
-  /* The oracle died. SIGTRAP means it reached an unseen block (a guaranteed
-     new-coverage signal); any other signal is either a genuine crash or a
-     side effect of patching. Either way the tracer decides. */
-  u8 trap = (h->oracle.last_kill_signal == SIGTRAP);
+  /* Id mode: the oracle died; SIGTRAP means it reached an unseen block (a
+     guaranteed new-coverage signal); any other signal is either a genuine
+     crash or a side effect of patching. Either way the tracer decides.
+     Trap mode: it ran to the end; the tracer is only needed for the map. */
+  u8 trap = !h->trap_mode && (h->oracle.last_kill_signal == SIGTRAP);
 
   if (trap) {
 
     ++h->oracle_intrpts;
 
-  } else {
+  } else if (fault == FSRV_RUN_CRASH) {
 
     ++h->oracle_crashes;
 
@@ -655,6 +994,8 @@ void hexcite_on_new_coverage(afl_state_t *afl) {
 
   hexcite_state_t *h = &afl->hexcite;
 
+  if (h->trap_mode) { return; }  /* already restored when they were hit */
+
   if (hexcite_unpatch_where(afl, afl->fsrv.trace_bits, 0)) {
 
     ++h->oracle_restarts;  /* the oracle was stopped; it restarts lazily */
@@ -677,7 +1018,11 @@ void hexcite_write_stats(afl_state_t *afl, FILE *f) {
           "trace_execs       : %llu\n"
           "trace_tmouts      : %llu\n"
           "trace_nnbits      : %llu\n"
-          "oracle_restarts   : %llu\n",
+          "oracle_restarts   : %llu\n"
+          "hexcite_mode      : %s\n"
+          "trap_hits         : %llu\n"
+          "trap_stray        : %llu\n"
+          "trap_unhandled    : %llu\n",
           h->blocks_total, h->blocks_unpatched, h->blocks_startup,
           (unsigned long long)h->oracle_intrpts,
           (unsigned long long)h->oracle.total_execs,
@@ -685,7 +1030,9 @@ void hexcite_write_stats(afl_state_t *afl, FILE *f) {
           (unsigned long long)h->trace_execs,
           (unsigned long long)h->trace_tmouts,
           (unsigned long long)h->trace_nnbits,
-          (unsigned long long)h->oracle_restarts);
+          (unsigned long long)h->oracle_restarts, h->trap_mode ? "trap" : "id",
+          (unsigned long long)h->trap_hits, (unsigned long long)h->trap_stray,
+          (unsigned long long)h->trap_unhandled);
 
 }
 

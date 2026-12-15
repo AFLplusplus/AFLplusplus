@@ -655,6 +655,15 @@ static inline void calculate_new_bits_if_necessary(afl_state_t *afl,
 
   }
 
+  /* HeXcite trap mode: the oracle reached new blocks; keep the input even if
+     the tracer's (possibly collided) map shows nothing new. */
+  if (unlikely(afl->hexcite.force_save) &&
+      !(*new_bits & NEW_BITS_COVERAGE_MASK)) {
+
+    *new_bits |= 2;
+
+  }
+
   *bits_counted = true;
 
 }

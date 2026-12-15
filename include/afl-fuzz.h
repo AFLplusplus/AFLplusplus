@@ -1583,7 +1583,7 @@ fsrv_run_result_t fuzz_run_target(afl_state_t *, afl_forkserver_t *fsrv, u32);
 /* afl-fuzz-hexcite.c */
 void              hexcite_init(afl_state_t *);
 void              hexcite_deinit(afl_state_t *);
-fsrv_run_result_t hexcite_run_target(afl_state_t *, u32 timeout);
+fsrv_run_result_t hexcite_run_target(afl_state_t *, u8 *, u32, u32);
 void              hexcite_on_new_coverage(afl_state_t *);
 void              hexcite_write_stats(afl_state_t *, FILE *);
 

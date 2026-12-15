@@ -1561,7 +1561,7 @@ u8 __attribute__((hot)) common_fuzz_stuff(afl_state_t *afl, u8 *out_buf,
 
   if (unlikely(afl->hexcite.enabled)) {
 
-    fault = hexcite_run_target(afl, afl->fsrv.exec_tmout);
+    fault = hexcite_run_target(afl, out_buf, len, afl->fsrv.exec_tmout);
 
   } else {
 
