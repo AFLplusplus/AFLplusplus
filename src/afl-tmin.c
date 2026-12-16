@@ -520,7 +520,7 @@ static void minimize(afl_forkserver_t *fsrv) {
 
 #ifdef USE_PYTHON
   // Try to load python module
-  char *py_module = getenv("AFL_PYTHON_MODULE");
+  char *py_module = afl_env_get("AFL_PYTHON_MODULE");
   if (py_module) {
 
     // We cannot use Python custom mutators in tmin
@@ -1096,7 +1096,7 @@ int main(int argc, char **argv_orig, char **envp) {
   char **argv = argv_cpy_dup(argc, argv_orig);
 
   afl_forkserver_t fsrv_var = {0};
-  if (getenv("AFL_DEBUG")) { debug = 1; }
+  if (afl_env_get("AFL_DEBUG")) { debug = 1; }
   fsrv = &fsrv_var;
   afl_fsrv_init(fsrv);
   map_size = get_map_size();
@@ -1375,7 +1375,7 @@ int main(int argc, char **argv_orig, char **envp) {
 
   check_environment_vars(envp);
 
-  if (getenv("AFL_NO_FORKSRV")) {             /* if set, use the fauxserver */
+  if (afl_env_get("AFL_NO_FORKSRV")) {        /* if set, use the fauxserver */
     fsrv->use_fauxsrv = true;
 
   }
@@ -1466,9 +1466,9 @@ int main(int argc, char **argv_orig, char **envp) {
 
   SAYF("\n");
 
-  if (getenv("AFL_FORKSRV_INIT_TMOUT")) {
+  if (afl_env_get("AFL_FORKSRV_INIT_TMOUT")) {
 
-    s32 forksrv_init_tmout = atoi(getenv("AFL_FORKSRV_INIT_TMOUT"));
+    s32 forksrv_init_tmout = atoi(afl_env_get("AFL_FORKSRV_INIT_TMOUT"));
     if (forksrv_init_tmout < 1) {
 
       FATAL("Bad value specified for AFL_FORKSRV_INIT_TMOUT");
@@ -1482,7 +1482,7 @@ int main(int argc, char **argv_orig, char **envp) {
   configure_afl_kill_signals(
       fsrv, NULL, NULL, (fsrv->qemu_mode || unicorn_mode) ? SIGKILL : SIGTERM);
 
-  configure_afl_crash_exitcode(fsrv, getenv("AFL_CRASH_EXITCODE"));
+  configure_afl_crash_exitcode(fsrv, afl_env_get("AFL_CRASH_EXITCODE"));
 
   shm_fuzz = ck_alloc(sizeof(sharedmem_t));
 
@@ -1520,8 +1520,8 @@ int main(int argc, char **argv_orig, char **envp) {
     if (afl->fsrv.dev_urandom_fd < 0) { PFATAL("Unable to open /dev/urandom"); }
 
     afl->afl_env.afl_custom_mutator_library =
-        getenv("AFL_CUSTOM_MUTATOR_LIBRARY");
-    afl->afl_env.afl_python_module = getenv("AFL_PYTHON_MODULE");
+        afl_env_get("AFL_CUSTOM_MUTATOR_LIBRARY");
+    afl->afl_env.afl_python_module = afl_env_get("AFL_PYTHON_MODULE");
 
     afl->shm = shm;
     afl->out_dir = dirname(in_file);

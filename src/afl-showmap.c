@@ -300,8 +300,8 @@ static u32 write_results_to_file(afl_forkserver_t *fsrv, u8 *outfile) {
   s32 fd;
   u32 i, ret = 0;
 
-  u8 cco = !!getenv("AFL_CMIN_CRASHES_ONLY"),
-     caa = !!getenv("AFL_CMIN_ALLOW_ANY");
+  u8 cco = !!afl_env_get("AFL_CMIN_CRASHES_ONLY"),
+     caa = !!afl_env_get("AFL_CMIN_ALLOW_ANY");
 
   if (!outfile || !*outfile) {
 
@@ -848,7 +848,7 @@ static void showmap_run_target(afl_forkserver_t *fsrv, char **argv) {
 
     setrlimit(RLIMIT_CORE, &r);                            /* Ignore errors */
 
-    if (!getenv("LD_BIND_LAZY")) { setenv("LD_BIND_NOW", "1", 0); }
+    if (!afl_env_get("LD_BIND_LAZY")) { setenv("LD_BIND_NOW", "1", 0); }
 
     setsid();
 
@@ -1331,7 +1331,7 @@ int main(int argc, char **argv_orig, char **envp) {
   char **argv = argv_cpy_dup(argc, argv_orig);
 
   afl_forkserver_t fsrv_var = {0};
-  if (getenv("AFL_DEBUG")) { debug = true; }
+  if (afl_env_get("AFL_DEBUG")) { debug = true; }
   if (get_afl_env("AFL_PRINT_FILENAMES")) { print_filenames = true; }
 
   fsrv = &fsrv_var;
@@ -1341,7 +1341,7 @@ int main(int argc, char **argv_orig, char **envp) {
 
   doc_path = access(DOC_PATH, F_OK) ? "docs" : DOC_PATH;
 
-  if (getenv("AFL_QUIET") != NULL) { be_quiet = true; }
+  if (afl_env_get("AFL_QUIET") != NULL) { be_quiet = true; }
 
   while ((opt = getopt(argc, argv, "+i:I:o:f:m:t:AeqCZOH:QUWbcrshSXY")) > 0) {
 
@@ -1626,12 +1626,12 @@ int main(int argc, char **argv_orig, char **envp) {
 
   check_environment_vars(envp);
 
-  if (getenv("AFL_NO_FORKSRV")) {             /* if set, use the fauxserver */
+  if (afl_env_get("AFL_NO_FORKSRV")) {        /* if set, use the fauxserver */
     fsrv->use_fauxsrv = true;
 
   }
 
-  if (getenv("AFL_DEBUG")) {
+  if (afl_env_get("AFL_DEBUG")) {
 
     DEBUGF("");
     for (i = 0; i < argc; i++)
@@ -1766,9 +1766,9 @@ int main(int argc, char **argv_orig, char **envp) {
 
   afl = calloc(1, sizeof(afl_state_t));
 
-  if (getenv("AFL_FORKSRV_INIT_TMOUT")) {
+  if (afl_env_get("AFL_FORKSRV_INIT_TMOUT")) {
 
-    s32 forksrv_init_tmout = atoi(getenv("AFL_FORKSRV_INIT_TMOUT"));
+    s32 forksrv_init_tmout = atoi(afl_env_get("AFL_FORKSRV_INIT_TMOUT"));
     if (forksrv_init_tmout < 1) {
 
       FATAL("Bad value specified for AFL_FORKSRV_INIT_TMOUT");
@@ -1779,7 +1779,7 @@ int main(int argc, char **argv_orig, char **envp) {
 
   }
 
-  configure_afl_crash_exitcode(fsrv, getenv("AFL_CRASH_EXITCODE"));
+  configure_afl_crash_exitcode(fsrv, afl_env_get("AFL_CRASH_EXITCODE"));
 
 #ifdef __linux__
   if (!fsrv->nyx_mode && (in_dir || in_filelist || streaming_mode)) {
@@ -1850,13 +1850,14 @@ int main(int argc, char **argv_orig, char **envp) {
     afl->fsrv.dev_urandom_fd = open("/dev/urandom", O_RDONLY);
     if (afl->fsrv.dev_urandom_fd < 0) { PFATAL("Unable to open /dev/urandom"); }
     afl->afl_env.afl_custom_mutator_library =
-        getenv("AFL_CUSTOM_MUTATOR_LIBRARY");
-    afl->afl_env.afl_python_module = getenv("AFL_PYTHON_MODULE");
+        afl_env_get("AFL_CUSTOM_MUTATOR_LIBRARY");
+    afl->afl_env.afl_python_module = afl_env_get("AFL_PYTHON_MODULE");
     setup_custom_mutators(afl);
 
   } else {
 
-    if (getenv("AFL_CUSTOM_MUTATOR_LIBRARY") || getenv("AFL_PYTHON_MODULE")) {
+    if (afl_env_get("AFL_CUSTOM_MUTATOR_LIBRARY") ||
+        afl_env_get("AFL_PYTHON_MODULE")) {
 
       WARNF(
           "Custom mutator environment detected, this is only supported in "
@@ -1871,7 +1872,7 @@ int main(int argc, char **argv_orig, char **envp) {
     DIR *dir_in, *dir_out = NULL;
     u8  *dn = NULL;
 
-    if (getenv("AFL_DEBUG_GDB")) wait_for_gdb = true;
+    if (afl_env_get("AFL_DEBUG_GDB")) wait_for_gdb = true;
 
     if (in_filelist) {
 
@@ -2036,7 +2037,7 @@ showmap_done:
 
     ret = 0;           /* Streaming mode exits 0 on success, FATAL on error */
 
-  } else if (cmin_mode && !!getenv("AFL_CMIN_CRASHES_ONLY")) {
+  } else if (cmin_mode && !!afl_env_get("AFL_CMIN_CRASHES_ONLY")) {
 
     ret = run_timed_out();
 

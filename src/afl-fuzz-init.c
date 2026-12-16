@@ -2974,7 +2974,7 @@ void check_crash_handling(void) {
 #ifdef __linux__
   {
 
-    u8 *ct = (u8 *)getenv("AFL_CRASH_TRACES");
+    u8 *ct = (u8 *)afl_env_get("AFL_CRASH_TRACES");
     if (ct && atoi((char *)ct) > 0) {
 
       s32 rfd = open("/proc/sys/kernel/core_pattern", O_RDONLY);
@@ -3009,7 +3009,7 @@ void check_crash_handling(void) {
                 "AFL_CRASH_TRACES: changed global core_pattern to 'core' to "
                 "capture core files (not restored on exit)");
 
-          } else if (getenv("AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES")) {
+          } else if (afl_env_get("AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES")) {
 
             WARNF(
                 "AFL_CRASH_TRACES: core_pattern cannot produce core files and "
@@ -3038,7 +3038,7 @@ void check_crash_handling(void) {
 
 #endif
 
-  if (getenv("AFL_ALLOW_CORES")) { return; }
+  if (afl_env_get("AFL_ALLOW_CORES")) { return; }
 
 #ifdef __APPLE__
 
@@ -3100,7 +3100,7 @@ void check_crash_handling(void) {
 
          "    echo core | sudo tee /proc/sys/kernel/core_pattern\n");
 
-    if (!getenv("AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES")) {
+    if (!afl_env_get("AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES")) {
 
       FATAL("Pipe at the beginning of 'core_pattern'");
 
@@ -3532,7 +3532,7 @@ void check_binary(afl_state_t *afl, u8 *fname) {
 
   ACTF("Validating target binary...");
 
-  if (strchr(fname, '/') || !(env_path = getenv("PATH"))) {
+  if (strchr(fname, '/') || !(env_path = afl_env_get("PATH"))) {
 
     if (afl->fsrv.target_path) { ck_free(afl->fsrv.target_path); }
 
@@ -3624,8 +3624,8 @@ void check_binary(afl_state_t *afl, u8 *fname) {
   }
 
   if (afl->afl_env.afl_skip_bin_check || afl->use_wine || afl->unicorn_mode ||
-      (afl->fsrv.qemu_mode && getenv("AFL_QEMU_CUSTOM_BIN")) ||
-      (afl->fsrv.cs_mode && getenv("AFL_CS_CUSTOM_BIN")) ||
+      (afl->fsrv.qemu_mode && afl_env_get("AFL_QEMU_CUSTOM_BIN")) ||
+      (afl->fsrv.cs_mode && afl_env_get("AFL_CS_CUSTOM_BIN")) ||
       afl->non_instrumented_mode) {
 
     return;
@@ -3810,7 +3810,7 @@ void check_binary(afl_state_t *afl, u8 *fname) {
     afl->fsrv.persistent_mode = 1;
     afl->shmem_testcase_mode = 1;
 
-  } else if (getenv("AFL_PERSISTENT")) {
+  } else if (afl_env_get("AFL_PERSISTENT")) {
 
     OKF(cPIN "Persistent mode enforced.");
     setenv(PERSIST_ENV_VAR, "1", 1);
@@ -3818,7 +3818,7 @@ void check_binary(afl_state_t *afl, u8 *fname) {
     afl->fsrv.persistent_mode = 1;
     afl->shmem_testcase_mode = 1;
 
-  } else if (getenv("AFL_FRIDA_PERSISTENT_ADDR")) {
+  } else if (afl_env_get("AFL_FRIDA_PERSISTENT_ADDR")) {
 
     OKF("FRIDA Persistent mode configuration options detected.");
     setenv(PERSIST_ENV_VAR, "1", 1);
@@ -3828,8 +3828,8 @@ void check_binary(afl_state_t *afl, u8 *fname) {
 
   } else if (afl->fsrv.qemu_mode &&
 
-             (getenv("AFL_QEMU_PERSISTENT_ADDR") ||
-              getenv("AFL_QEMU_SNAPSHOT"))) {
+             (afl_env_get("AFL_QEMU_PERSISTENT_ADDR") ||
+              afl_env_get("AFL_QEMU_SNAPSHOT"))) {
 
     OKF(cPIN "QEMU persistent mode configuration options detected.");
     afl->persistent_mode = 1;
@@ -3844,7 +3844,7 @@ void check_binary(afl_state_t *afl, u8 *fname) {
     setenv(DEFER_ENV_VAR, "1", 1);
     afl->deferred_mode = 1;
 
-  } else if (getenv("AFL_DEFER_FORKSRV")) {
+  } else if (afl_env_get("AFL_DEFER_FORKSRV")) {
 
     OKF(cPIN "Deferred forkserver enforced.");
     setenv(DEFER_ENV_VAR, "1", 1);

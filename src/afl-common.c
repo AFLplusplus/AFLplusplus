@@ -40,10 +40,12 @@
 #include <math.h>
 #include <sys/mman.h>
 
+#include "config.h"
 #include "debug.h"
 #include "alloc-inl.h"
 #include "envs.h"
 #include "common.h"
+#include "afl-env.h"
 
 /* Detect @@ in args. */
 #include <unistd.h>
@@ -88,10 +90,10 @@ void *afl_memmem(const void *haystack, size_t haystacklen, const void *needle,
 void set_sanitizer_defaults() {
 
   /* Set sane defaults for ASAN if nothing else is specified. */
-  u8 *have_asan_options = getenv("ASAN_OPTIONS");
-  u8 *have_ubsan_options = getenv("UBSAN_OPTIONS");
-  u8 *have_msan_options = getenv("MSAN_OPTIONS");
-  u8 *have_lsan_options = getenv("LSAN_OPTIONS");
+  u8 *have_asan_options = afl_env_get("ASAN_OPTIONS");
+  u8 *have_ubsan_options = afl_env_get("UBSAN_OPTIONS");
+  u8 *have_msan_options = afl_env_get("MSAN_OPTIONS");
+  u8 *have_lsan_options = afl_env_get("LSAN_OPTIONS");
   u8  have_san_options = 0;
   u8  default_options[1024] =
       "detect_odr_violation=0:abort_on_error=1:symbolize=0:"
@@ -169,7 +171,7 @@ void set_sanitizer_defaults() {
 
   {
 
-    u8 *ct = (u8 *)getenv("AFL_CRASH_TRACES");
+    u8 *ct = (u8 *)afl_env_get("AFL_CRASH_TRACES");
     if (ct && atoi((char *)ct)) {
 
       strcat(default_options, "symbolize=1:disable_coredump=0:");
@@ -239,13 +241,13 @@ u32 check_binary_signatures(u8 *fn) {
     setenv(PERSIST_ENV_VAR, "1", 1);
     ret = 1;
 
-  } else if (getenv("AFL_PERSISTENT")) {
+  } else if (afl_env_get("AFL_PERSISTENT")) {
 
     if (!be_quiet) { OKF(cPIN "Persistent mode enforced."); }
     setenv(PERSIST_ENV_VAR, "1", 1);
     ret = 1;
 
-  } else if (getenv("AFL_FRIDA_PERSISTENT_ADDR")) {
+  } else if (afl_env_get("AFL_FRIDA_PERSISTENT_ADDR")) {
 
     if (!be_quiet) {
 
@@ -264,7 +266,7 @@ u32 check_binary_signatures(u8 *fn) {
     setenv(DEFER_ENV_VAR, "1", 1);
     ret += 2;
 
-  } else if (getenv("AFL_DEFER_FORKSRV")) {
+  } else if (afl_env_get("AFL_DEFER_FORKSRV")) {
 
     if (!be_quiet) { OKF(cPIN "Deferred forkserver enforced."); }
     setenv(DEFER_ENV_VAR, "1", 1);
@@ -380,7 +382,7 @@ void argv_cpy_free(char **argv) {
 
 char **get_cs_argv(u8 *own_loc, u8 **target_path_p, int argc, char **argv) {
 
-  if (unlikely(getenv("AFL_CS_CUSTOM_BIN"))) {
+  if (unlikely(afl_env_get("AFL_CS_CUSTOM_BIN"))) {
 
     WARNF(
         "AFL_CS_CUSTOM_BIN is enabled. "
@@ -411,7 +413,7 @@ static u8 *find_qemu_binary(u8 *own_loc);
 
 char **get_qemu_argv(u8 *own_loc, u8 **target_path_p, int argc, char **argv) {
 
-  if (unlikely(getenv("AFL_QEMU_CUSTOM_BIN"))) {
+  if (unlikely(afl_env_get("AFL_QEMU_CUSTOM_BIN"))) {
 
     WARNF(
         "AFL_QEMU_CUSTOM_BIN is enabled. "
@@ -467,7 +469,7 @@ static u8 *find_binary_internal(u8 *fname, u8 fatal) {
 
   if (unlikely(!fname)) { FATAL("No binary supplied"); }
 
-  if (strchr(fname, '/') || !(env_path = getenv("PATH"))) {
+  if (strchr(fname, '/') || !(env_path = afl_env_get("PATH"))) {
 
     target_path = ck_strdup(fname);
 
@@ -564,7 +566,7 @@ static u8 *find_afl_binary_internal(u8 *own_loc, u8 *fname, u8 fatal) {
 
   }
 
-  if ((afl_path = getenv("AFL_PATH"))) {
+  if ((afl_path = afl_env_get("AFL_PATH"))) {
 
     target_path = alloc_printf("%s/%s", afl_path, fname);
     if (!access(target_path, perm)) {
@@ -650,7 +652,7 @@ u8 *find_afl_binary(u8 *own_loc, u8 *fname) {
 
 static u8 *find_qemu_binary(u8 *own_loc) {
 
-  u8 *mode = getenv("AFL_QEMU_MODE");
+  u8 *mode = afl_env_get("AFL_QEMU_MODE");
   u8 *target_path = NULL;
 
   if (mode && !strcasecmp(mode, "bridge")) {
@@ -722,11 +724,11 @@ void configure_afl_kill_signals(afl_forkserver_t *fsrv,
                                 char             *afl_fsrv_kill_signal_env,
                                 int               default_server_kill_signal) {
 
-  afl_kill_signal_env =
-      afl_kill_signal_env ? afl_kill_signal_env : getenv("AFL_KILL_SIGNAL");
+  afl_kill_signal_env = afl_kill_signal_env ? afl_kill_signal_env
+                                            : afl_env_get("AFL_KILL_SIGNAL");
   afl_fsrv_kill_signal_env = afl_fsrv_kill_signal_env
                                  ? afl_fsrv_kill_signal_env
-                                 : getenv("AFL_FORK_SERVER_KILL_SIGNAL");
+                                 : afl_env_get("AFL_FORK_SERVER_KILL_SIGNAL");
 
   fsrv->child_kill_signal = parse_afl_kill_signal(afl_kill_signal_env, SIGKILL);
 
@@ -915,7 +917,7 @@ void check_environment_vars(char **envp) {
   if (be_quiet) { return; }
 
   int   index = 0, issue_detected = 0;
-  char *env, *val, *ignore = getenv("AFL_IGNORE_UNKNOWN_ENVS");
+  char *env, *val, *ignore = afl_env_get("AFL_IGNORE_UNKNOWN_ENVS");
   while ((env = envp[index++]) != NULL) {
 
     if (strncmp(env, "ALF_", 4) == 0 || strncmp(env, "_ALF", 4) == 0 ||
@@ -936,7 +938,7 @@ void check_environment_vars(char **envp) {
 
           match = 1;
 
-          if ((val = getenv(afl_environment_variables[i])) && !*val) {
+          if ((val = afl_env_get(afl_environment_variables[i])) && !*val) {
 
             WARNF(
                 "AFL environment variable %s defined but is empty, this can "
@@ -1010,7 +1012,7 @@ char *get_afl_env(char *env) {
 
   char *val;
 
-  if ((val = getenv(env))) {
+  if ((val = afl_env_get(env))) {
 
     if (*val) {
 
@@ -1027,6 +1029,766 @@ char *get_afl_env(char *env) {
   }
 
   return NULL;
+
+}
+
+void afl_env_vars_init(afl_env_vars_t *afl_env) {
+
+  memset(afl_env, 0, sizeof(afl_env_vars_t));
+  afl_env->afl_frameshift_max_overhead = 0.10;
+  afl_env->afl_min_length = 1;
+  afl_env->afl_max_length = MAX_FILE;
+  afl_env->afl_ijon_history_limit = 20;
+  afl_env->afl_sync_time = SYNC_TIME;
+  afl_env->afl_stats_file_update_freq_msecs = STATS_UPDATE_SEC * 1000;
+
+}
+
+char *afl_env_get(const char *env) {
+
+  return getenv(env);
+
+}
+
+u8 afl_env_get_bool(const char *env) {
+
+  return afl_env_get(env) != NULL;
+
+}
+
+s32 afl_env_get_int(const char *env, s32 default_value) {
+
+  char *val = afl_env_get(env);
+  return val ? atoi(val) : default_value;
+
+}
+
+/* Parse and validate AFL_* environment variables into afl_env. */
+
+void read_afl_environment(afl_env_vars_t *afl_env, char **envp) {
+
+  int   index = 0, issue_detected = 0;
+  char *env;
+  while ((env = envp[index++]) != NULL) {
+
+    if (strncmp(env, "ALF_", 4) == 0) {
+
+      WARNF("Potentially mistyped AFL environment variable: %s", env);
+      issue_detected = 1;
+
+    } else if (strncmp(env, "USE_", 4) == 0) {
+
+      WARNF(
+          "Potentially mistyped AFL environment variable: %s, did you mean "
+          "AFL_%s?",
+          env, env);
+      issue_detected = 1;
+
+    } else if (!strncmp(env, "AFL_CYCLE_SCHEDULES=",
+
+                        sizeof("AFL_CYCLE_SCHEDULES=") - 1)) {
+
+      WARNF("AFL_CYCLE_SCHEDULES was removed and is ignored.");
+      issue_detected = 1;
+
+    } else if (strncmp(env, "AFL_", 4) == 0) {
+
+      int i = 0, match = 0;
+      while (match == 0 && afl_environment_variables[i] != NULL) {
+
+        size_t afl_environment_variable_len =
+            strlen(afl_environment_variables[i]);
+        if (strncmp(env, afl_environment_variables[i],
+                    afl_environment_variable_len) == 0 &&
+            env[afl_environment_variable_len] == '=') {
+
+          match = 1;
+          if (!env[afl_environment_variable_len + 1]) {
+
+            /* Empty value (e.g. "AFL_INPUT_LEN_MIN="): get_afl_env() returns
+               NULL for it, so treat the variable as unset instead of passing
+               NULL to atoi()/strtoull()/strtol() below. */
+
+          } else if (!strncmp(env, "AFL_SKIP_CPUFREQ",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_skip_cpufreq =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_EXIT_WHEN_DONE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_exit_when_done =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_EXIT_ON_TIME",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_exit_on_time =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_CRASHING_SEEDS_AS_NEW_CRASH",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_crashing_seeds_as_new_crash =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+          } else if (!strncmp(env, "AFL_NO_AFFINITY",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_no_affinity =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_NO_WARN_INSTABILITY",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_no_warn_instability =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_TRY_AFFINITY",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_try_affinity =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_SKIP_CRASHES",
+
+                              afl_environment_variable_len)) {
+
+            // we should mark this obsolete in a few versions
+
+          } else if (!strncmp(env, "AFL_HANG_TMOUT",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_hang_tmout =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_KEEP_TIMEOUTS",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_keep_timeouts =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_SKIP_BIN_CHECK",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_skip_bin_check =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_DUMB_FORKSRV",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_dumb_forksrv =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_IMPORT_FIRST",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_import_first =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_FINAL_SYNC",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_final_sync =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_NO_SYNC",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_no_sync =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_NO_FASTRESUME",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_no_fastresume =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_FORCE_FASTRESUME",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_force_fastresume =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_CUSTOM_MUTATOR_ONLY",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_custom_mutator_only =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_CUSTOM_MUTATOR_LATE_SEND",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_custom_mutator_late_send =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_CMPLOG_ONLY_NEW",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_cmplog_only_new =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_DISABLE_REDUNDANT",
+
+                              afl_environment_variable_len) ||
+                     !strncmp(env, "AFL_NO_REDUNDANT",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_disable_redundant =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_STARVED_MINIMIZE_QUEUE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_starved_minimize_queue =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_NO_STARTUP_CALIBRATION",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_no_startup_calibration =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_NO_UI", afl_environment_variable_len)) {
+
+            afl_env->afl_no_ui =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_FORCE_UI",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_force_ui =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_IGNORE_PROBLEMS",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_ignore_problems =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_IGNORE_SEED_PROBLEMS",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_ignore_seed_problems =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_IGNORE_TIMEOUTS",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_ignore_timeouts =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_i_dont_care_about_missing_crashes =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_BENCH_JUST_ONE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_bench_just_one =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_BENCH_UNTIL_CRASH",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_bench_until_crash =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_DEBUG_CHILD",
+
+                              afl_environment_variable_len) ||
+                     !strncmp(env, "AFL_DEBUG_CHILD_OUTPUT",
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_debug_child =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_AUTORESUME",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_autoresume =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_PERSISTENT_RECORD",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_persistent_record =
+                get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_EXIT_ON_SEED_ISSUES",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_exit_on_seed_issues =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_EXPAND_HAVOC_NOW",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_expand_havoc =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_CAL_FAST",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_cal_fast =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_FAST_CAL",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_cal_fast =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_STATSD",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_statsd =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_POST_PROCESS_KEEP_ORIGINAL",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_post_process_keep_original =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_TMPDIR",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_tmpdir =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_CUSTOM_MUTATOR_LIBRARY",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_custom_mutator_library =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_PYTHON_MODULE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_python_module =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_PATH", afl_environment_variable_len)) {
+
+            afl_env->afl_path = (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_PRELOAD",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_preload =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_MAX_DET_EXTRAS",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_max_det_extras =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_FORKSRV_INIT_TMOUT",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_forksrv_init_tmout =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_TESTCACHE_SIZE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_testcache_size =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_TESTCACHE_ENTRIES",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_testcache_entries =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_STATSD_HOST",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_statsd_host =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_STATSD_PORT",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_statsd_port =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_STATSD_TAGS_FLAVOR",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_statsd_tags_flavor =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_CRASH_EXITCODE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_crash_exitcode =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+#if defined USE_COLOR && !defined ALWAYS_COLORED
+
+          } else if (!strncmp(env, "AFL_NO_COLOR",
+
+                              afl_environment_variable_len)) {
+
+            // handled elsewhere
+
+          } else if (!strncmp(env, "AFL_NO_COLOUR",
+
+                              afl_environment_variable_len)) {
+
+            // handled elsewhere
+
+#endif
+
+          } else if (!strncmp(env, "AFL_KILL_SIGNAL",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_child_kill_signal =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_FORK_SERVER_KILL_SIGNAL",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_fsrv_kill_signal =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_TARGET_ENV",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_target_env =
+                (u8 *)get_afl_env(afl_environment_variables[i]);
+
+          } else if (!strncmp(env, "AFL_INPUT_LEN_MIN",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_min_length =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+          } else if (!strncmp(env, "AFL_INPUT_LEN_MAX",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_max_length =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+          } else if (!strncmp(env, "AFL_IJON_HISTORY_LIMIT",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_ijon_history_limit =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+            if (afl_env->afl_ijon_history_limit < 0) {
+
+              afl_env->afl_ijon_history_limit = 0;
+
+            }
+
+          } else if (!strncmp(env, "AFL_PIZZA_MODE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_pizza_mode =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+          } else if (!strncmp(env, "AFL_CRASH_TRACES",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_crash_traces =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+          } else if (!strncmp(env, "AFL_NO_CRASH_README",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_no_crash_readme =
+                atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+
+          } else if (!strncmp(env, "AFL_SYNC_TIME",
+
+                              afl_environment_variable_len)) {
+
+            int time = atoi((u8 *)get_afl_env(afl_environment_variables[i]));
+            if (time > 0) {
+
+              afl_env->afl_sync_time = time * (60 * 1000LL);
+
+            } else {
+
+              WARNF(
+                  "incorrect value for AFL_SYNC_TIME environment variable, "
+                  "used default value %lld instead.",
+                  afl_env->afl_sync_time / 60 / 1000);
+
+            }
+
+          } else if (!strncmp(env, "AFL_FUZZER_STATS_UPDATE_INTERVAL",
+
+                              afl_environment_variable_len)) {
+
+            u64 stats_update_freq_sec =
+                strtoull(get_afl_env(afl_environment_variables[i]), NULL, 0);
+            if (stats_update_freq_sec >= UINT_MAX ||
+                0 == stats_update_freq_sec) {
+
+              WARNF(
+                  "Incorrect value given to AFL_FUZZER_STATS_UPDATE_INTERVAL, "
+                  "using default of %d seconds\n",
+                  STATS_UPDATE_SEC);
+
+            } else {
+
+              afl_env->afl_stats_file_update_freq_msecs =
+                  stats_update_freq_sec * 1000;
+
+            }
+
+          } else if (!strncmp(env, "AFL_SHA1_FILENAMES",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_sha1_filenames =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_FORKSRV_UID",
+
+                              afl_environment_variable_len)) {
+
+            u8   *uid_str = (u8 *)get_afl_env(afl_environment_variables[i]);
+            char *ret;
+            int   uid = strtol(uid_str, &ret, 10);
+            if (*ret != '\0') {
+
+              WARNF("Incorrect value given to AFL_FORKSRV_UID\n");
+
+            } else {
+
+              afl_env->afl_forksrv_uid_set = 1;
+              afl_env->afl_forksrv_uid = uid;
+
+            }
+
+          } else if (!strncmp(env, "AFL_FORKSRV_GID",
+
+                              afl_environment_variable_len)) {
+
+            u8 *gid_str = (u8 *)get_afl_env(afl_environment_variables[i]);
+
+            // Count the number of supplementary GIDs
+            // and prepare the string for the next loop
+            afl_env->afl_forksrv_nb_supl_gids = 0;
+            for (u32 i = 0; gid_str[i] != '\0'; i++) {
+
+              if (gid_str[i] == ',') {
+
+                afl_env->afl_forksrv_nb_supl_gids++;
+                gid_str[i] = '\0';
+
+              }
+
+            }
+
+            if (afl_env->afl_forksrv_nb_supl_gids > 0) {
+
+              afl_env->afl_forksrv_supl_gids =
+                  ck_alloc(sizeof(gid_t) * afl_env->afl_forksrv_nb_supl_gids);
+
+            }
+
+            for (u16 i = 0; i < afl_env->afl_forksrv_nb_supl_gids + 1; i++) {
+
+              char *ret;
+              int   gid = strtol(gid_str, &ret, 10);
+
+              if (*ret != '\0') {
+
+                WARNF("Incorrect value given to AFL_FORKSRV_GID\n");
+
+                afl_env->afl_forksrv_gid_set = 0;
+                afl_env->afl_forksrv_gid = 0;
+                free(afl_env->afl_forksrv_supl_gids);
+
+                break;
+
+              } else {
+
+                // First GID is the effective one, others are supplementary
+                // ones.
+                if (i == 0) {
+
+                  afl_env->afl_forksrv_gid_set = 1;
+                  afl_env->afl_forksrv_gid = gid;
+
+                } else {
+
+                  afl_env->afl_forksrv_supl_gids[i - 1] = gid;
+
+                }
+
+                // Jump to next GID
+                gid_str = ret + 1;
+
+              }
+
+            }
+
+          } else if (!strncmp(env, "AFL_FRAMESHIFT_DISABLE",
+
+                              afl_environment_variable_len)) {
+
+            afl_env->afl_frameshift_disabled =
+                get_afl_env(afl_environment_variables[i]) ? 1 : 0;
+
+          } else if (!strncmp(env, "AFL_FRAMESHIFT_MAX_OVERHEAD",
+
+                              afl_environment_variable_len)) {
+
+            char *val = (char *)get_afl_env(afl_environment_variables[i]);
+
+            char  *endptr = NULL;
+            double ov = strtod(val, &endptr);
+            if (endptr == val || *endptr != '\0') {
+
+              WARNF(
+                  "Invalid value given to AFL_FRAMESHIFT_MAX_OVERHEAD "
+                  "'%s' - keeping default %.2f",
+                  val, afl_env->afl_frameshift_max_overhead);
+
+            } else if (ov < 0.0 || ov > 1.0) {
+
+              WARNF(
+                  "AFL_FRAMESHIFT_MAX_OVERHEAD value out of range [0.0,1.0], "
+                  "keeping default %.2f",
+                  afl_env->afl_frameshift_max_overhead);
+
+            } else {
+
+              afl_env->afl_frameshift_max_overhead = ov;
+
+            }
+
+          }
+
+        } else {
+
+          i++;
+
+        }
+
+      }
+
+      i = 0;
+      while (match == 0 && afl_environment_variables[i] != NULL) {
+
+        if (strncmp(env, afl_environment_variables[i],
+                    strlen(afl_environment_variables[i])) == 0 &&
+            env[strlen(afl_environment_variables[i])] == '=') {
+
+          match = 1;
+
+        } else {
+
+          i++;
+
+        }
+
+      }
+
+      i = 0;
+      while (match == 0 && afl_environment_deprecated[i] != NULL) {
+
+        if (strncmp(env, afl_environment_deprecated[i],
+                    strlen(afl_environment_deprecated[i])) == 0 &&
+            env[strlen(afl_environment_deprecated[i])] == '=') {
+
+          match = 1;
+
+          WARNF("AFL environment variable %s is deprecated!",
+                afl_environment_deprecated[i]);
+          issue_detected = 1;
+
+        } else {
+
+          i++;
+
+        }
+
+      }
+
+      if (match == 0) {
+
+        WARNF("Mistyped AFL environment variable: %s", env);
+        issue_detected = 1;
+
+        print_suggested_envs(env);
+
+      }
+
+    }
+
+  }
+
+  if (issue_detected) { sleep(2); }
 
 }
 
@@ -1537,14 +2299,15 @@ u32 get_map_size(void) {
   uint32_t map_size = DEFAULT_SHMEM_SIZE;
   char    *ptr;
 
-  if ((ptr = getenv("AFL_MAP_SIZE")) || (ptr = getenv("AFL_MAPSIZE"))) {
+  if ((ptr = afl_env_get("AFL_MAP_SIZE")) ||
+      (ptr = afl_env_get("AFL_MAPSIZE"))) {
 
     map_size = atoi(ptr);
     validate_map_size(map_size);
 
     if (map_size % 64) { map_size = (((map_size >> 6) + 1) << 6); }
 
-  } else if (getenv("AFL_SKIP_BIN_CHECK")) {
+  } else if (afl_env_get("AFL_SKIP_BIN_CHECK")) {
 
     map_size = MAP_SIZE;
 
@@ -1595,7 +2358,7 @@ s32 create_file(u8 *fn, mode_t mode) {
  * that as the base directory, otherwise we use /tmp. */
 char *create_nyx_tmp_workdir(void) {
 
-  char *tmpdir = getenv("TMPDIR");
+  char *tmpdir = afl_env_get("TMPDIR");
 
   if (!tmpdir) { tmpdir = "/tmp"; }
 
