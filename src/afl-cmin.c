@@ -1177,7 +1177,7 @@ static char **prepare_fsrv(afl_forkserver_t *fsrv, sharedmem_t *shm,
 
   if (stdin_file) {
 
-    fsrv->out_file = strdup(stdin_file);
+    fsrv->out_file = ck_strdup((u8 *)stdin_file);
     fsrv->use_stdin = 0;
 
   } else {
