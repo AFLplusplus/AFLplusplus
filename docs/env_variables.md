@@ -882,6 +882,14 @@ checks or alter some of the more exotic semantics of the tool:
     normally done when starting up the forkserver and causes a pretty
     significant performance drop.
 
+  - Setting `AFL_STICKY_FORKSERVER` makes afl-fuzz restart the fork server when
+    it dies unexpectedly instead of aborting the fuzzing session. This helps
+    when a target can kill its parent process (for example by calling
+    `kill(getppid(), SIGKILL)`), which also kills the fork server. The fork
+    server is restarted and fuzzing continues. Restarts slow fuzzing down and
+    can hide target issues, so only enable this when the fork server is
+    expected to die.
+
   - `AFL_NO_SNAPSHOT` will advise afl-fuzz not to use the snapshot feature if
     the snapshot lkm is loaded.
 
