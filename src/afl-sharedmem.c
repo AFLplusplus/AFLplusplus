@@ -90,7 +90,7 @@ static u8 afl_shm_keep_name(void) {
 
   if (keep < 0) {
 
-    char *ptr = getenv("AFL_SHM_KEEP_NAME");
+    char *ptr = afl_env_get("AFL_SHM_KEEP_NAME");
     keep = (ptr && *ptr && *ptr != '0') ? 1 : 0;
 
   }

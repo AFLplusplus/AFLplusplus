@@ -1098,7 +1098,7 @@ static char **prepare_fsrv(afl_forkserver_t *fsrv, sharedmem_t *shm,
 
   // Init fsrv
   afl_fsrv_init(fsrv);
-  configure_afl_crash_exitcode(fsrv, getenv("AFL_CRASH_EXITCODE"));
+  configure_afl_crash_exitcode(fsrv, afl_env_get("AFL_CRASH_EXITCODE"));
   set_sanitizer_defaults();
 
   /* Set binary-only mode flags before afl_fsrv_setup_preload() so the
@@ -1472,8 +1472,8 @@ static u8 *trace_log_name(u32 worker) {
 static void cmin_detect_map_size(void) {
 
   // Get map size
-  u8 *env_map_size = getenv("AFL_MAP_SIZE");
-  if (!env_map_size) env_map_size = getenv("AFL_MAPSIZE");
+  u8 *env_map_size = afl_env_get("AFL_MAP_SIZE");
+  if (!env_map_size) env_map_size = afl_env_get("AFL_MAPSIZE");
 
   if (env_map_size) {
 
@@ -2886,7 +2886,7 @@ static void check_binary(u8 *fname) {
   target_bin = find_binary(fname);
 
   if (frida_mode || qemu_mode || unicorn_mode || nyx_mode ||
-      getenv("AFL_SKIP_BIN_CHECK"))
+      afl_env_get("AFL_SKIP_BIN_CHECK"))
     return;
 
   check_binary_signatures(target_bin);
@@ -3186,7 +3186,7 @@ int main(int argc, char **argv) {
 
   s32 opt;
   int option_index = 0;
-  if (getenv("AFL_SHA1_FILENAMES")) { sha1fn = 1; }
+  if (afl_env_get("AFL_SHA1_FILENAMES")) { sha1fn = 1; }
 
   static struct option long_options[] = {{"crash-dir", required_argument, 0, 0},
                                          {"as_queue", no_argument, 0, 0},

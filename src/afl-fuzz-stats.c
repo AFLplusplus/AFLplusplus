@@ -131,7 +131,7 @@ void write_setup_file(afl_state_t *afl, u32 argc, char **argv) {
   for (i = 0; i < s_afl_env; ++i) {
 
     char *val;
-    if ((val = getenv(afl_environment_variables[i])) != NULL) {
+    if ((val = afl_env_get(afl_environment_variables[i])) != NULL) {
 
       fprintf(f, "%s=%s\n", afl_environment_variables[i], val);
 

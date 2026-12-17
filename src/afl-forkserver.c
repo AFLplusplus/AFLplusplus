@@ -477,14 +477,14 @@ void afl_fsrv_init(afl_forkserver_t *fsrv) {
   fsrv->child_kill_signal = SIGKILL;
   fsrv->max_length = MAX_FILE;
 
-  u8 *crash_traces_env = (u8 *)getenv("AFL_CRASH_TRACES");
+  u8 *crash_traces_env = (u8 *)afl_env_get("AFL_CRASH_TRACES");
   fsrv->allow_cores =
-      (getenv("AFL_ALLOW_CORES") != NULL ||
+      (afl_env_get("AFL_ALLOW_CORES") != NULL ||
        (crash_traces_env != NULL && atoi((char *)crash_traces_env) > 0))
           ? true
           : false;
 
-  if (getenv("AFL_PRELOAD_DISCRIMINATE_FORKSERVER_PARENT") != NULL) {
+  if (afl_env_get("AFL_PRELOAD_DISCRIMINATE_FORKSERVER_PARENT") != NULL) {
 
     fsrv->setenv = 1;
 
@@ -523,7 +523,7 @@ void afl_fsrv_init(afl_forkserver_t *fsrv) {
   fsrv->qemu_bridge = 0;
   {
 
-    char *be = getenv("AFL_QEMU_BACKEND");
+    char *be = afl_env_get("AFL_QEMU_BACKEND");
     if (be && !strcmp(be, "legacy")) {
 
       fsrv->qemu_bridge = 0;
@@ -542,7 +542,7 @@ void afl_fsrv_init(afl_forkserver_t *fsrv) {
   fsrv->child_sync_offset = 0;
   /* The sync word is embedded in trace_bits; it is wired up in afl_fsrv_start
      once the offset is known (set by afl_shm_init via child_sync_offset). */
-  if (!getenv("AFL_OLD_CHILD_SYNC")) { fsrv->use_futex = true; }
+  if (!afl_env_get("AFL_OLD_CHILD_SYNC")) { fsrv->use_futex = true; }
 
 #endif
 
@@ -614,7 +614,7 @@ void afl_fsrv_setup_preload(afl_forkserver_t *fsrv, char *argv0) {
   // afl-qemu-trace takes care of converting AFL_PRELOAD
   if (fsrv->qemu_mode) return;
 
-  u8 *afl_preload = getenv("AFL_PRELOAD");
+  u8 *afl_preload = afl_env_get("AFL_PRELOAD");
   u8 *preload_path = NULL;
   u8 *frida_binary = NULL;
   if (fsrv->frida_mode)
@@ -952,7 +952,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
   int   st_pipe[2], ctl_pipe[2];
   u32   status;
   s32   rlen;
-  char *ignore_autodict = getenv("AFL_NO_AUTODICT");
+  char *ignore_autodict = afl_env_get("AFL_NO_AUTODICT");
 
 #ifdef __linux__
   if (unlikely(fsrv->nyx_mode)) {
@@ -1006,7 +1006,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
     fsrv->nyx_handlers->nyx_config_set_input_buffer_write_protection(nyx_config,
                                                                      true);
 
-    char *nyx_log_path = getenv("AFL_NYX_LOG");
+    char *nyx_log_path = afl_env_get("AFL_NYX_LOG");
     if (nyx_log_path) {
 
       fsrv->nyx_log_fd =
@@ -1040,9 +1040,9 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
     }
 
-    if (getenv("AFL_NYX_AUX_SIZE") != NULL) {
+    if (afl_env_get("AFL_NYX_AUX_SIZE") != NULL) {
 
-      fsrv->nyx_aux_string_len = atoi(getenv("AFL_NYX_AUX_SIZE"));
+      fsrv->nyx_aux_string_len = atoi(afl_env_get("AFL_NYX_AUX_SIZE"));
 
       if (fsrv->nyx_handlers->nyx_config_set_aux_buffer_size(
               nyx_config, fsrv->nyx_aux_string_len) != 1) {
@@ -1059,9 +1059,9 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
     }
 
-    if (getenv("AFL_NYX_REUSE_SNAPSHOT") != NULL) {
+    if (afl_env_get("AFL_NYX_REUSE_SNAPSHOT") != NULL) {
 
-      if (access(getenv("AFL_NYX_REUSE_SNAPSHOT"), F_OK) == -1) {
+      if (access(afl_env_get("AFL_NYX_REUSE_SNAPSHOT"), F_OK) == -1) {
 
         NYX_PRE_FATAL(fsrv, "AFL_NYX_REUSE_SNAPSHOT path does not exist");
 
@@ -1069,8 +1069,8 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
       /* stupid sanity check to avoid passing an empty or invalid snapshot
        * directory */
-      char *snapshot_file_path =
-          alloc_printf("%s/global.state", getenv("AFL_NYX_REUSE_SNAPSHOT"));
+      char *snapshot_file_path = alloc_printf(
+          "%s/global.state", afl_env_get("AFL_NYX_REUSE_SNAPSHOT"));
       if (access(snapshot_file_path, R_OK) == -1) {
 
         NYX_PRE_FATAL(fsrv,
@@ -1087,7 +1087,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
       char *workdir_snapshot_path =
           alloc_printf("%s/workdir/snapshot", outdir_path_absolute);
       char *reuse_snapshot_path_real =
-          realpath(getenv("AFL_NYX_REUSE_SNAPSHOT"), NULL);
+          realpath(afl_env_get("AFL_NYX_REUSE_SNAPSHOT"), NULL);
 
       if (strcmp(workdir_snapshot_path, reuse_snapshot_path_real) == 0) {
 
@@ -1102,7 +1102,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
       ck_free(workdir_snapshot_path);
 
       fsrv->nyx_handlers->nyx_config_set_reuse_snapshot_path(
-          nyx_config, getenv("AFL_NYX_REUSE_SNAPSHOT"));
+          nyx_config, afl_env_get("AFL_NYX_REUSE_SNAPSHOT"));
 
     }
 
@@ -1124,7 +1124,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
         fsrv->nyx_handlers->nyx_get_bitmap_buffer(fsrv->nyx_runner);
 
     fsrv->nyx_handlers->nyx_option_set_reload_mode(
-        fsrv->nyx_runner, getenv("AFL_NYX_DISABLE_SNAPSHOT_MODE") == NULL);
+        fsrv->nyx_runner, afl_env_get("AFL_NYX_DISABLE_SNAPSHOT_MODE") == NULL);
     fsrv->nyx_handlers->nyx_option_apply(fsrv->nyx_runner);
 
     fsrv->nyx_handlers->nyx_option_set_timeout(fsrv->nyx_runner, 2, 0);
@@ -1307,7 +1307,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
       // the inherited descriptor the cmplog map is handed over on. Only
       // descriptors inside the reserved range can be ours, so anything else
       // is left alone rather than risking a close() of an unrelated one.
-      char *cmplog_fd = getenv(CMPLOG_SHM_FD_ENV_VAR);
+      char *cmplog_fd = afl_env_get(CMPLOG_SHM_FD_ENV_VAR);
       int   cmplog_fd_num = cmplog_fd && *cmplog_fd ? atoi(cmplog_fd) : -1;
 
       if (cmplog_fd_num >= SHM_FD_MIN) { close(cmplog_fd_num); }
@@ -1429,7 +1429,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
     /* This should improve performance a bit, since it stops the linker from
        doing extra work post-fork(). */
 
-    if (!getenv("LD_BIND_LAZY")) { setenv("LD_BIND_NOW", "1", 1); }
+    if (!afl_env_get("LD_BIND_LAZY")) { setenv("LD_BIND_NOW", "1", 1); }
 
 #if defined(__linux__) || defined(__APPLE__)
     /* Tell the target the byte offset of the sync word inside the trace_bits
@@ -1573,7 +1573,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
       rlen = read(fsrv->fsrv_st_fd, &status, 4);
 
-      if (getenv("AFL_DEBUG")) {
+      if (afl_env_get("AFL_DEBUG")) {
 
         ACTF("Forkserver options received: (0x%08x)", status);
 
@@ -1828,7 +1828,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
       if (!be_quiet) { OKF("All right - old fork server is up."); }
 
-      if (getenv("AFL_DEBUG")) {
+      if (afl_env_get("AFL_DEBUG")) {
 
         ACTF("Extended forkserver functions received (%08x).", status);
 
@@ -2042,7 +2042,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
       } else {
 
         // if AFL_MAP_SIZE is set, use this map size
-        if (getenv("AFL_MAP_SIZE") || getenv("AFL_MAPSIZE")) {
+        if (afl_env_get("AFL_MAP_SIZE") || afl_env_get("AFL_MAPSIZE")) {
 
           fsrv->real_map_size = fsrv->map_size = get_map_size();
 
@@ -2266,7 +2266,7 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
         "options\n"
         "      fail, poke the Fuzzing Zulip server for troubleshooting "
         "tips.\n",
-        getenv(DEFER_ENV_VAR)
+        afl_env_get(DEFER_ENV_VAR)
             ? "    - You are using deferred forkserver, but __AFL_INIT() is "
               "never\n"
               "      reached before the program terminates.\n\n"
@@ -2539,7 +2539,7 @@ void __attribute__((hot)) afl_fsrv_write_to_testcase(afl_forkserver_t *fsrv,
     *fsrv->shmem_fuzz_len = len;
     memcpy(fsrv->shmem_fuzz, buf, len);
 #ifdef _DEBUG
-    if (getenv("AFL_DEBUG")) {
+    if (afl_env_get("AFL_DEBUG")) {
 
       fprintf(stderr, "FS crc: %016llx len: %u\n",
               hash64(fsrv->shmem_fuzz, *fsrv->shmem_fuzz_len, HASH_CONST),
@@ -2717,7 +2717,11 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
       case Timeout:
         return FSRV_RUN_TMOUT;
       case InvalidWriteToPayload:
-        if (!!getenv("AFL_NYX_HANDLE_INVALID_WRITE")) { return FSRV_RUN_CRASH; }
+        if (!!afl_env_get("AFL_NYX_HANDLE_INVALID_WRITE")) {
+
+          return FSRV_RUN_CRASH;
+
+        }
 
         // ???
         FATAL("FixMe: Nyx InvalidWriteToPayload handler is missing");

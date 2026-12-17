@@ -139,7 +139,7 @@ static void at_exit() {
                    VP_SHM_ENV_VAR, NULL};
   char *ptr;
 
-  ptr = getenv("__AFL_TARGET_PID2");
+  ptr = afl_env_get("__AFL_TARGET_PID2");
   if (ptr && *ptr && (pid2 = atoi(ptr)) > 0) {
 
     /* cmplog fsrv (pid2) was not deinit'ed, so using getpgid(pid2) is fine. */
@@ -149,7 +149,7 @@ static void at_exit() {
 
   }
 
-  ptr = getenv("__AFL_TARGET_PID1");
+  ptr = afl_env_get("__AFL_TARGET_PID1");
   if (ptr && *ptr && (pid1 = atoi(ptr)) > 0) {
 
     /* forkserver (pid1) was deinit'ed by afl_fsrv_deinit,
@@ -159,7 +159,7 @@ static void at_exit() {
 
   }
 
-  ptr = getenv(CPU_AFFINITY_ENV_VAR);
+  ptr = afl_env_get(CPU_AFFINITY_ENV_VAR);
   if (ptr && *ptr) unlink(ptr);
 
   afl_shm_deinit_all();
@@ -167,7 +167,7 @@ static void at_exit() {
   i = 0;
   while (list[i] != NULL) {
 
-    ptr = getenv(list[i]);
+    ptr = afl_env_get(list[i]);
     if (ptr && *ptr) {
 
 #ifdef USEMMAP
@@ -188,7 +188,7 @@ static void at_exit() {
 
   int kill_signal = SIGKILL;
   /* AFL_KILL_SIGNAL should already be a valid int at this point */
-  if ((ptr = getenv("AFL_KILL_SIGNAL"))) { kill_signal = atoi(ptr); }
+  if ((ptr = afl_env_get("AFL_KILL_SIGNAL"))) { kill_signal = atoi(ptr); }
 
   if (pid1 > 0) {
 
@@ -272,7 +272,7 @@ static void configure_ijon_runtime(afl_state_t *afl) {
   save_ijon_state_for_fastresume(afl->fsrv.map_size, afl->fsrv.map_size,
                                  afl->fsrv.real_map_size, target_map_size);
 
-  afl_ijon_retire_max = getenv("AFL_IJON_RETIRE_MAX") != NULL;
+  afl_ijon_retire_max = afl_env_get("AFL_IJON_RETIRE_MAX") != NULL;
 
 }
 
@@ -714,7 +714,26 @@ void afl_parse_env(afl_state_t *afl, char **envp) {
 
   struct timespec ts;
 
-  read_afl_environment(afl, envp);
+  read_afl_environment(&afl->afl_env, envp);
+
+  afl->min_length = afl->afl_env.afl_min_length;
+  afl->max_length = afl->afl_env.afl_max_length;
+  afl->afl_ijon_history_limit = afl->afl_env.afl_ijon_history_limit;
+  afl->sync_time = afl->afl_env.afl_sync_time;
+  afl->stats_file_update_freq_msecs =
+      afl->afl_env.afl_stats_file_update_freq_msecs;
+  afl->expand_havoc = afl->afl_env.afl_expand_havoc;
+
+  if (afl->afl_env.afl_pizza_mode > 0) {
+
+    afl->pizza_is_served = 1;
+
+  } else if (afl->afl_env.afl_pizza_mode < 0) {
+
+    OKF("Pizza easter egg mode is now disabled.");
+
+  }
+
   if (afl->shm.map_size) { afl->fsrv.map_size = afl->shm.map_size; }
 
   if (afl->afl_env.afl_forksrv_uid_set) {
@@ -818,7 +837,7 @@ void afl_parse_commandline(afl_state_t *afl, int argc, char **argv) {
   u8  mem_limit_given = 0;
 
   #if defined USE_COLOR && defined ALWAYS_COLORED
-  if (getenv("AFL_NO_COLOR") || getenv("AFL_NO_COLOUR")) {
+  if (afl_env_get("AFL_NO_COLOR") || afl_env_get("AFL_NO_COLOUR")) {
 
     WARNF(
         "Setting AFL_NO_COLOR has no effect (colors are configured on at "
@@ -1929,7 +1948,7 @@ void afl_check_environment(afl_state_t *afl) {
 
   }
 
-  if (getenv("AFL_NO_UI") && getenv("AFL_FORCE_UI")) {
+  if (afl_env_get("AFL_NO_UI") && afl_env_get("AFL_FORCE_UI")) {
 
     FATAL("AFL_NO_UI and AFL_FORCE_UI are mutually exclusive");
 
@@ -2162,26 +2181,28 @@ void afl_check_environment(afl_state_t *afl) {
   }
 
   // Marker: ADD_TO_INJECTIONS
-  if (getenv("AFL_LLVM_INJECTIONS_ALL") || getenv("AFL_LLVM_INJECTIONS_SQL") ||
-      getenv("AFL_LLVM_INJECTIONS_LDAP") || getenv("AFL_LLVM_INJECTIONS_XSS")) {
+  if (afl_env_get("AFL_LLVM_INJECTIONS_ALL") ||
+      afl_env_get("AFL_LLVM_INJECTIONS_SQL") ||
+      afl_env_get("AFL_LLVM_INJECTIONS_LDAP") ||
+      afl_env_get("AFL_LLVM_INJECTIONS_XSS")) {
 
     OKF("Adding injection tokens to dictionary.");
-    if (getenv("AFL_LLVM_INJECTIONS_ALL") ||
-        getenv("AFL_LLVM_INJECTIONS_SQL")) {
+    if (afl_env_get("AFL_LLVM_INJECTIONS_ALL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_SQL")) {
 
       add_extra(afl, "'\"\"'", 4);
 
     }
 
-    if (getenv("AFL_LLVM_INJECTIONS_ALL") ||
-        getenv("AFL_LLVM_INJECTIONS_LDAP")) {
+    if (afl_env_get("AFL_LLVM_INJECTIONS_ALL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_LDAP")) {
 
       add_extra(afl, "*)(1=*))(|", 10);
 
     }
 
-    if (getenv("AFL_LLVM_INJECTIONS_ALL") ||
-        getenv("AFL_LLVM_INJECTIONS_XSS")) {
+    if (afl_env_get("AFL_LLVM_INJECTIONS_ALL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_XSS")) {
 
       add_extra(afl, "1\"><\"", 5);
 
@@ -2261,7 +2282,7 @@ void afl_check_environment(afl_state_t *afl) {
   setenv("DYLD_NO_PIE", "1", 0);
   #endif
 
-  if (getenv("LD_PRELOAD")) {
+  if (afl_env_get("LD_PRELOAD")) {
 
     WARNF(
         "LD_PRELOAD is set, are you sure that is what you want to do "
@@ -2277,7 +2298,7 @@ void afl_check_environment(afl_state_t *afl) {
 
     } else if (afl->fsrv.frida_mode) {
 
-      afl_preload = getenv("AFL_PRELOAD");
+      afl_preload = afl_env_get("AFL_PRELOAD");
       u8 *frida_binary =
           find_afl_binary(afl->argv_cpy[0], "afl-frida-trace.so");
       OKF("Injecting %s ...", frida_binary);
@@ -2321,9 +2342,9 @@ void afl_check_environment(afl_state_t *afl) {
 
       /* CoreSight mode uses the default behavior. */
 
-      setenv("LD_PRELOAD", getenv("AFL_PRELOAD"), 1);
+      setenv("LD_PRELOAD", afl_env_get("AFL_PRELOAD"), 1);
   #ifdef __APPLE__
-      setenv("DYLD_INSERT_LIBRARIES", getenv("AFL_PRELOAD"), 1);
+      setenv("DYLD_INSERT_LIBRARIES", afl_env_get("AFL_PRELOAD"), 1);
   #endif
 
     }
@@ -2352,7 +2373,7 @@ void afl_check_environment(afl_state_t *afl) {
 
   }
 
-  if (getenv("AFL_LD_PRELOAD")) {
+  if (afl_env_get("AFL_LD_PRELOAD")) {
 
     FATAL("Use AFL_PRELOAD instead of AFL_LD_PRELOAD");
 
@@ -2430,19 +2451,19 @@ void afl_setup_environment(afl_state_t *afl) {
     printf("DEBUG: rand %06d is %u\n", counter, rand_below(afl, 65536));
   #endif
 
-  if (!getenv("AFL_CUSTOM_INFO_PROGRAM")) {
+  if (!afl_env_get("AFL_CUSTOM_INFO_PROGRAM")) {
 
     setenv("AFL_CUSTOM_INFO_PROGRAM", afl->argv_cpy[optind], 1);
 
   }
 
-  if (!getenv("AFL_CUSTOM_INFO_PROGRAM_INPUT") && afl->fsrv.out_file) {
+  if (!afl_env_get("AFL_CUSTOM_INFO_PROGRAM_INPUT") && afl->fsrv.out_file) {
 
     setenv("AFL_CUSTOM_INFO_PROGRAM_INPUT", afl->fsrv.out_file, 1);
 
   }
 
-  if (!getenv("AFL_CUSTOM_INFO_PROGRAM_ARGV")) {
+  if (!afl_env_get("AFL_CUSTOM_INFO_PROGRAM_ARGV")) {
 
     u8 envbuf[8096] = "", tmpbuf[8096] = "";
     for (s32 i = optind + 1; i < afl->argc_cpy; ++i) {
@@ -2474,7 +2495,7 @@ void afl_setup_environment(afl_state_t *afl) {
 
   }
 
-  if (!getenv("AFL_CUSTOM_INFO_OUT")) {
+  if (!afl_env_get("AFL_CUSTOM_INFO_OUT")) {
 
     setenv("AFL_CUSTOM_INFO_OUT", afl->out_dir, 1);  // same as __AFL_OUT_DIR
 
@@ -2808,8 +2829,9 @@ void afl_setup_environment(afl_state_t *afl) {
   #ifdef AFL_PERSISTENT_RECORD
   if (unlikely(afl->fsrv.persistent_record)) {
 
-    if (!getenv(PERSIST_ENV_VAR) && !getenv("AFL_FRIDA_PERSISTENT_ADDR") &&
-        !getenv("AFL_QEMU_PERSISTENT_ADDR")) {
+    if (!afl_env_get(PERSIST_ENV_VAR) &&
+        !afl_env_get("AFL_FRIDA_PERSISTENT_ADDR") &&
+        !afl_env_get("AFL_QEMU_PERSISTENT_ADDR")) {
 
       FATAL(
           "Target binary is not compiled/run in persistent mode, "
@@ -2878,7 +2900,7 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
   #ifdef __AFL_CODE_COVERAGE
   // Initialize pcmap and modmap before any forkserver starts
-  if (getenv("AFL_DUMP_PC_MAP")) {
+  if (afl_env_get("AFL_DUMP_PC_MAP")) {
 
     afl_pcmap_init(afl, afl->fsrv.map_size);
     afl_modmap_init(afl);
@@ -2931,7 +2953,12 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
       setenv("AFL_NO_AUTODICT", "1", 1);  // loaded already
 
   #ifdef __AFL_CODE_COVERAGE
-      if (getenv("AFL_DUMP_PC_MAP")) { afl_pcmap_resize(afl, new_map_size); }
+      if (afl_env_get("AFL_DUMP_PC_MAP")) {
+
+        afl_pcmap_resize(afl, new_map_size);
+
+      }
+
   #endif
 
       vp_env_armed = vp_env_arm(afl);
@@ -2967,8 +2994,8 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
   }
 
-  san_abstraction = getenv("AFL_SAN_ABSTRACTION");
-  san_dedup_size = getenv("AFL_SAN_DEDUP_SIZE");
+  san_abstraction = afl_env_get("AFL_SAN_ABSTRACTION");
+  san_dedup_size = afl_env_get("AFL_SAN_DEDUP_SIZE");
   if (!san_abstraction || !strcmp(san_abstraction, "simplify_trace")) {
 
     afl->san_abstraction = SIMPLIFY_TRACE;
@@ -3068,7 +3095,7 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
       }
 
       u8 restore_ijon_env = 0;
-      if (afl->fsrv.use_ijon && !getenv("AFL_NO_IJON")) {
+      if (afl->fsrv.use_ijon && !afl_env_get("AFL_NO_IJON")) {
 
         setenv("AFL_NO_IJON", "1", 1);
         restore_ijon_env = 1;
@@ -3160,7 +3187,7 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
     }
 
     u8 restore_ijon_env = 0;
-    if (afl->fsrv.use_ijon && !getenv("AFL_NO_IJON")) {
+    if (afl->fsrv.use_ijon && !afl_env_get("AFL_NO_IJON")) {
 
       setenv("AFL_NO_IJON", "1", 1);
       restore_ijon_env = 1;
@@ -3195,7 +3222,12 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
       afl->cmplog_fsrv.child_sync_offset = afl->fsrv.child_sync_offset;
 
   #ifdef __AFL_CODE_COVERAGE
-      if (getenv("AFL_DUMP_PC_MAP")) { afl_pcmap_resize(afl, new_map_size); }
+      if (afl_env_get("AFL_DUMP_PC_MAP")) {
+
+        afl_pcmap_resize(afl, new_map_size);
+
+      }
+
   #endif
 
       if (restore_ijon_env) { unsetenv("AFL_NO_IJON"); }
@@ -3510,7 +3542,7 @@ void afl_load_seeds(afl_state_t *afl) {
     u8 need_restore_no_ijon = 0;
     if (has_saved_ijon_state()) {
 
-      if (getenv("AFL_NO_IJON")) {
+      if (afl_env_get("AFL_NO_IJON")) {
 
         unsetenv("AFL_NO_IJON");
         need_restore_no_ijon = 1;
@@ -3650,7 +3682,7 @@ void afl_load_seeds(afl_state_t *afl) {
 
   show_init_stats(afl);
 
-  if (!getenv("AFL_NO_UI") && !afl->not_on_tty) { make_space_for_stats(); }
+  if (!afl_env_get("AFL_NO_UI") && !afl->not_on_tty) { make_space_for_stats(); }
 
   if (unlikely(afl->old_seed_selection))
     afl->seek_to = find_start_position(afl);
@@ -3736,7 +3768,7 @@ void stop_fuzzing(afl_state_t *afl) {
 
   }
 
-  if (getenv("AFL_DUMP_PC_MAP")) {
+  if (afl_env_get("AFL_DUMP_PC_MAP")) {
 
     afl_dump_pc_map(afl);
     afl_dump_module_map(afl);

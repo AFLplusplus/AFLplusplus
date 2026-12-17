@@ -36,6 +36,7 @@
 #include <stdbool.h>
 #include "forkserver.h"
 #include "types.h"
+#include "afl-env.h"
 
 /* STRINGIFY_VAL_SIZE_MAX will fit all stringify_ strings. */
 

@@ -283,7 +283,7 @@ static inline void insert_object(aflcc_state_t *aflcc, u8 *obj, u8 *fmt,
 /* Insert params into the new argv, make clang load the pass. */
 static inline void load_llvm_pass(aflcc_state_t *aflcc, u8 *pass) {
 
-  if (getenv("AFL_LLVM_ONLY_FSRV")) {
+  if (afl_env_get("AFL_LLVM_ONLY_FSRV")) {
 
     if (!be_quiet) { DEBUGF("Coverage instrumentation disabled\n"); }
     return;
@@ -389,20 +389,21 @@ void aflcc_state_init(aflcc_state_t *aflcc, u8 *argv0) {
 
   /* debug */
 
-  if (getenv("AFL_DEBUG")) {
+  if (afl_env_get("AFL_DEBUG")) {
 
     aflcc->debug = 1;
-    if (strcmp(getenv("AFL_DEBUG"), "0") == 0) unsetenv("AFL_DEBUG");
+    if (strcmp(afl_env_get("AFL_DEBUG"), "0") == 0) unsetenv("AFL_DEBUG");
 
-  } else if (getenv("AFL_QUIET")) {
+  } else if (afl_env_get("AFL_QUIET")) {
 
     be_quiet = 1;
 
   }
 
-  if (getenv("AFL_LLVM_NO_ERROR")) { aflcc->wnoerror = 1; }
+  if (afl_env_get("AFL_LLVM_NO_ERROR")) { aflcc->wnoerror = 1; }
 
-  if ((getenv("AFL_PASSTHROUGH") || getenv("AFL_NOOPT")) && (!aflcc->debug)) {
+  if ((afl_env_get("AFL_PASSTHROUGH") || afl_env_get("AFL_NOOPT")) &&
+      (!aflcc->debug)) {
 
     be_quiet = 1;
 
@@ -429,7 +430,7 @@ u8 *find_object(aflcc_state_t *aflcc, u8 *obj) {
 
   u8 *argv0 = aflcc->argv0;
 
-  u8 *afl_path = getenv("AFL_PATH");
+  u8 *afl_path = afl_env_get("AFL_PATH");
   u8 *slash = NULL, *tmp;
 
   if (afl_path) {
@@ -735,13 +736,13 @@ void compiler_mode_by_callname(aflcc_state_t *aflcc) {
 */
 void compiler_mode_by_environ(aflcc_state_t *aflcc) {
 
-  if (getenv("AFL_PASSTHROUGH") || getenv("AFL_NOOPT")) {
+  if (afl_env_get("AFL_PASSTHROUGH") || afl_env_get("AFL_NOOPT")) {
 
     aflcc->passthrough = 1;
 
   }
 
-  char *ptr = getenv("AFL_CC_COMPILER");
+  char *ptr = afl_env_get("AFL_CC_COMPILER");
 
   if (!ptr) { return; }
 
@@ -895,8 +896,8 @@ void compiler_mode_by_cmdline(aflcc_state_t *aflcc, int argc, char **argv) {
 */
 static void instrument_mode_old_environ(aflcc_state_t *aflcc) {
 
-  if (getenv("AFL_LLVM_INSTRIM") || getenv("INSTRIM") ||
-      getenv("INSTRIM_LIB")) {
+  if (afl_env_get("AFL_LLVM_INSTRIM") || afl_env_get("INSTRIM") ||
+      afl_env_get("INSTRIM_LIB")) {
 
     FATAL(
         "InsTrim instrumentation was removed. Use a modern LLVM and PCGUARD "
@@ -904,8 +905,8 @@ static void instrument_mode_old_environ(aflcc_state_t *aflcc) {
 
   }
 
-  if (getenv("USE_TRACE_PC") || getenv("AFL_USE_TRACE_PC") ||
-      getenv("AFL_LLVM_USE_TRACE_PC") || getenv("AFL_TRACE_PC")) {
+  if (afl_env_get("USE_TRACE_PC") || afl_env_get("AFL_USE_TRACE_PC") ||
+      afl_env_get("AFL_LLVM_USE_TRACE_PC") || afl_env_get("AFL_TRACE_PC")) {
 
     if (aflcc->instrument_mode == 0)
       aflcc->instrument_mode = INSTRUMENT_PCGUARD;
@@ -914,9 +915,10 @@ static void instrument_mode_old_environ(aflcc_state_t *aflcc) {
 
   }
 
-  if (getenv("AFL_LLVM_CTX")) aflcc->instrument_opt_mode |= INSTRUMENT_OPT_CTX;
-  if (getenv("AFL_LLVM_CALLER") || getenv("AFL_LLVM_LTO_CALLER") ||
-      getenv("AFL_LLVM_LTO_CTX"))
+  if (afl_env_get("AFL_LLVM_CTX"))
+    aflcc->instrument_opt_mode |= INSTRUMENT_OPT_CTX;
+  if (afl_env_get("AFL_LLVM_CALLER") || afl_env_get("AFL_LLVM_LTO_CALLER") ||
+      afl_env_get("AFL_LLVM_LTO_CTX"))
     aflcc->instrument_opt_mode |= INSTRUMENT_OPT_CALLER;
 
 }
@@ -930,15 +932,15 @@ static void instrument_mode_new_environ(aflcc_state_t *aflcc) {
 
   u8 *ptr2;
 
-  if ((ptr2 = getenv("AFL_OPT_LEVEL"))) {
+  if ((ptr2 = afl_env_get("AFL_OPT_LEVEL"))) {
 
     opt_level = ptr2[0];  // ignore invalid data
 
   }
 
-  if (!getenv("AFL_LLVM_INSTRUMENT")) { return; }
+  if (!afl_env_get("AFL_LLVM_INSTRUMENT")) { return; }
 
-  ptr2 = strtok(getenv("AFL_LLVM_INSTRUMENT"), ":,;");
+  ptr2 = strtok(afl_env_get("AFL_LLVM_INSTRUMENT"), ":,;");
 
   while (ptr2) {
 
@@ -1109,15 +1111,15 @@ static void instrument_mode_new_environ(aflcc_state_t *aflcc) {
 */
 void instrument_mode_by_environ(aflcc_state_t *aflcc) {
 
-  if (getenv("AFL_LLVM_INSTRUMENT_FILE") || getenv("AFL_LLVM_WHITELIST") ||
-      getenv("AFL_LLVM_ALLOWLIST") || getenv("AFL_LLVM_DENYLIST") ||
-      getenv("AFL_LLVM_BLOCKLIST")) {
+  if (afl_env_get("AFL_LLVM_INSTRUMENT_FILE") ||
+      afl_env_get("AFL_LLVM_WHITELIST") || afl_env_get("AFL_LLVM_ALLOWLIST") ||
+      afl_env_get("AFL_LLVM_DENYLIST") || afl_env_get("AFL_LLVM_BLOCKLIST")) {
 
     aflcc->have_instr_env = 1;
 
   }
 
-  if (aflcc->have_instr_env && getenv("AFL_DONT_OPTIMIZE") && !be_quiet) {
+  if (aflcc->have_instr_env && afl_env_get("AFL_DONT_OPTIMIZE") && !be_quiet) {
 
     WARNF(
         "AFL_LLVM_ALLOWLIST/DENYLIST and AFL_DONT_OPTIMIZE cannot be combined "
@@ -1184,7 +1186,7 @@ void mode_final_checkout(aflcc_state_t *aflcc) {
 
   }
 
-  if (getenv("AFL_LLVM_VALUE_PROFILE") && aflcc->compiler_mode != LLVM &&
+  if (afl_env_get("AFL_LLVM_VALUE_PROFILE") && aflcc->compiler_mode != LLVM &&
       aflcc->compiler_mode != LTO) {
 
     FATAL(
@@ -1305,13 +1307,14 @@ void mode_final_checkout(aflcc_state_t *aflcc) {
 
   }
 
-  if (getenv("AFL_LLVM_SKIP_NEVERZERO") && getenv("AFL_LLVM_NOT_ZERO"))
+  if (afl_env_get("AFL_LLVM_SKIP_NEVERZERO") &&
+      afl_env_get("AFL_LLVM_NOT_ZERO"))
     FATAL(
         "AFL_LLVM_NOT_ZERO and AFL_LLVM_SKIP_NEVERZERO can not be set "
         "together");
 
-  if (getenv("AFL_LLVM_NGRAM_SIZE") || getenv("AFL_NGRAM_SIZE") ||
-      getenv("AFL_LLVM_CTX_K") || getenv("AFL_CTX_K")) {
+  if (afl_env_get("AFL_LLVM_NGRAM_SIZE") || afl_env_get("AFL_NGRAM_SIZE") ||
+      afl_env_get("AFL_LLVM_CTX_K") || afl_env_get("AFL_CTX_K")) {
 
     if (!be_quiet)
       WARNF(
@@ -1328,10 +1331,10 @@ void mode_final_checkout(aflcc_state_t *aflcc) {
 
   u8 *ptr2;
 
-  if ((ptr2 = getenv("AFL_LLVM_DICT2FILE")) != NULL && *ptr2 != '/')
+  if ((ptr2 = afl_env_get("AFL_LLVM_DICT2FILE")) != NULL && *ptr2 != '/')
     FATAL("AFL_LLVM_DICT2FILE must be set to an absolute file path");
 
-  if (getenv("AFL_LLVM_LAF_ALL")) {
+  if (afl_env_get("AFL_LLVM_LAF_ALL")) {
 
     setenv("AFL_LLVM_LAF_SPLIT_SWITCHES", "1", 1);
     setenv("AFL_LLVM_LAF_SPLIT_COMPARES", "1", 1);
@@ -1340,18 +1343,19 @@ void mode_final_checkout(aflcc_state_t *aflcc) {
 
   }
 
-  if (getenv("AFL_LLVM_DICT2FILE") &&
-      (getenv("AFL_LLVM_LAF_SPLIT_SWITCHES") ||
-       getenv("AFL_LLVM_LAF_SPLIT_COMPARES") ||
-       getenv("AFL_LLVM_LAF_SPLIT_FLOATS") ||
-       getenv("AFL_LLVM_LAF_TRANSFORM_COMPARES")))
+  if (afl_env_get("AFL_LLVM_DICT2FILE") &&
+      (afl_env_get("AFL_LLVM_LAF_SPLIT_SWITCHES") ||
+       afl_env_get("AFL_LLVM_LAF_SPLIT_COMPARES") ||
+       afl_env_get("AFL_LLVM_LAF_SPLIT_FLOATS") ||
+       afl_env_get("AFL_LLVM_LAF_TRANSFORM_COMPARES")))
     FATAL("AFL_LLVM_DICT2FILE is incompatible with AFL_LLVM_LAF_*");
 
-  u8 use_value_profile_env = getenv("AFL_LLVM_VALUE_PROFILE") != NULL;
-  u8 use_cmplog_env = (getenv("AFL_CMPLOG") || getenv("AFL_LLVM_CMPLOG") ||
-                       getenv("AFL_GCC_CMPLOG"))
-                          ? 1
-                          : 0;
+  u8 use_value_profile_env = afl_env_get("AFL_LLVM_VALUE_PROFILE") != NULL;
+  u8 use_cmplog_env =
+      (afl_env_get("AFL_CMPLOG") || afl_env_get("AFL_LLVM_CMPLOG") ||
+       afl_env_get("AFL_GCC_CMPLOG"))
+          ? 1
+          : 0;
 
   if (use_value_profile_env && use_cmplog_env) {
 
@@ -1377,7 +1381,7 @@ void mode_final_checkout(aflcc_state_t *aflcc) {
 
   }
 
-  aflcc->c11_mode = getenv("AFL_LLVM_C11") != NULL;
+  aflcc->c11_mode = afl_env_get("AFL_LLVM_C11") != NULL;
 
 }
 
@@ -1435,7 +1439,7 @@ void add_real_argv0(aflcc_state_t *aflcc) {
 
   if (aflcc->plusplus_mode) {
 
-    u8 *alt_cxx = getenv("AFL_CXX");
+    u8 *alt_cxx = afl_env_get("AFL_CXX");
 
     if (!alt_cxx) {
 
@@ -1464,7 +1468,7 @@ void add_real_argv0(aflcc_state_t *aflcc) {
 
   } else {
 
-    u8 *alt_cc = getenv("AFL_CC");
+    u8 *alt_cc = afl_env_get("AFL_CC");
 
     if (!alt_cc) {
 
@@ -1497,7 +1501,7 @@ void add_real_argv0(aflcc_state_t *aflcc) {
 
   }
 
-  u8 *cc_prefix = getenv("AFL_COMPILER_LAUNCHER");
+  u8 *cc_prefix = afl_env_get("AFL_COMPILER_LAUNCHER");
   if (cc_prefix) {
 
     increment_cc_parameter_cnt(aflcc);
@@ -1924,7 +1928,7 @@ param_st parse_fsanitize(aflcc_state_t *aflcc, u8 *cur_argv, u8 scan) {
          AFL_LLVM_ALLOWLIST/AFL_LLVM_DENYLIST is not set, reuse the supplied
          list so the optimized PCGUARD honors it instead of falling back to
          the native instrumentation. */
-      if (is_allow && !getenv("AFL_LLVM_ALLOWLIST")) {
+      if (is_allow && !afl_env_get("AFL_LLVM_ALLOWLIST")) {
 
         u8 *list_file = (u8 *)strchr((char *)cur_argv, '=') + 1;
         setenv("AFL_LLVM_ALLOWLIST", (char *)list_file, 1);
@@ -1936,7 +1940,7 @@ param_st parse_fsanitize(aflcc_state_t *aflcc, u8 *cur_argv, u8 scan) {
               "AFL_LLVM_ALLOWLIST. Set AFL_LLVM_ALLOWLIST to override.",
               cur_argv, list_file);
 
-      } else if (is_deny && !getenv("AFL_LLVM_DENYLIST")) {
+      } else if (is_deny && !afl_env_get("AFL_LLVM_DENYLIST")) {
 
         u8 *list_file = (u8 *)strchr((char *)cur_argv, '=') + 1;
         setenv("AFL_LLVM_DENYLIST", (char *)list_file, 1);
@@ -1997,12 +2001,12 @@ param_st parse_fsanitize(aflcc_state_t *aflcc, u8 *cur_argv, u8 scan) {
 */
 void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
-  if (getenv("AFL_USE_ASAN") || aflcc->have_asan) {
+  if (afl_env_get("AFL_USE_ASAN") || aflcc->have_asan) {
 
-    if (getenv("AFL_USE_MSAN") || aflcc->have_msan)
+    if (afl_env_get("AFL_USE_MSAN") || aflcc->have_msan)
       FATAL("ASAN and MSAN are mutually exclusive");
 
-    if (getenv("AFL_HARDEN"))
+    if (afl_env_get("AFL_HARDEN"))
       FATAL("ASAN and AFL_HARDEN are mutually exclusive");
 
     add_defs_fortify(aflcc, 0);
@@ -2015,12 +2019,12 @@ void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
     aflcc->have_asan = 1;
 
-  } else if (getenv("AFL_USE_MSAN") || aflcc->have_msan) {
+  } else if (afl_env_get("AFL_USE_MSAN") || aflcc->have_msan) {
 
-    if (getenv("AFL_USE_ASAN") || aflcc->have_asan)
+    if (afl_env_get("AFL_USE_ASAN") || aflcc->have_asan)
       FATAL("ASAN and MSAN are mutually exclusive");
 
-    if (getenv("AFL_HARDEN"))
+    if (afl_env_get("AFL_HARDEN"))
       FATAL("MSAN and AFL_HARDEN are mutually exclusive");
 
     add_defs_fortify(aflcc, 0);
@@ -2029,11 +2033,11 @@ void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
   }
 
-  if (getenv("AFL_USE_UBSAN") || aflcc->have_ubsan) {
+  if (afl_env_get("AFL_USE_UBSAN") || aflcc->have_ubsan) {
 
     if (!aflcc->have_ubsan) { insert_param(aflcc, "-fsanitize=undefined"); }
 
-    // if (getenv("AFL_UBSAN_VERBOSE")) {
+    // if (afl_env_get("AFL_UBSAN_VERBOSE")) {
 
     insert_param(aflcc, "-fno-sanitize-recover=undefined");
     //} else {
@@ -2052,9 +2056,9 @@ void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
   }
 
-  if (getenv("AFL_USE_TSAN") || aflcc->have_tsan) {
+  if (afl_env_get("AFL_USE_TSAN") || aflcc->have_tsan) {
 
-    if (getenv("AFL_USE_ASAN") || aflcc->have_asan)
+    if (afl_env_get("AFL_USE_ASAN") || aflcc->have_asan)
       FATAL("ASAN and TSAN are mutually exclusive");
 
     if (!aflcc->have_fp) {
@@ -2069,9 +2073,9 @@ void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
   }
 
-  if (getenv("AFL_USE_LSAN") && !aflcc->have_lsan) {
+  if (afl_env_get("AFL_USE_LSAN") && !aflcc->have_lsan) {
 
-    if (getenv("AFL_USE_TSAN") || aflcc->have_tsan)
+    if (afl_env_get("AFL_USE_TSAN") || aflcc->have_tsan)
       FATAL("TSAN and LSAN are mutually exclusive");
 
     insert_param(aflcc, "-fsanitize=leak");
@@ -2080,14 +2084,14 @@ void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
   }
 
-  if (getenv("AFL_USE_RTSAN") && !aflcc->have_rtsan) {
+  if (afl_env_get("AFL_USE_RTSAN") && !aflcc->have_rtsan) {
 
     insert_param(aflcc, "-fsanitize=realtime");
     aflcc->have_rtsan = 1;
 
   }
 
-  if (getenv("AFL_USE_CFISAN") || aflcc->have_cfisan) {
+  if (afl_env_get("AFL_USE_CFISAN") || aflcc->have_cfisan) {
 
     if (aflcc->compiler_mode == GCC_PLUGIN || aflcc->compiler_mode == GCC) {
 
@@ -2111,7 +2115,7 @@ void add_sanitizers(aflcc_state_t *aflcc, char **envp) {
 
       if (!aflcc->have_cfisan) { insert_param(aflcc, "-fsanitize=cfi"); }
 
-      if (getenv("AFL_CFISAN_VERBOSE")) {
+      if (afl_env_get("AFL_CFISAN_VERBOSE")) {
 
         insert_param(aflcc, "-fno-sanitize-trap=cfi");
 
@@ -2142,7 +2146,7 @@ void add_native_pcguard(aflcc_state_t *aflcc) {
    * anyway.
    */
   if (aflcc->have_rust_asanrt) { return; }
-  if (getenv("AFL_LLVM_ONLY_FSRV")) {
+  if (afl_env_get("AFL_LLVM_ONLY_FSRV")) {
 
     if (!be_quiet) { DEBUGF("SAND: Coverage instrumentation disabled\n"); }
     return;
@@ -2178,7 +2182,7 @@ void add_native_pcguard(aflcc_state_t *aflcc) {
 */
 void add_optimized_pcguard(aflcc_state_t *aflcc) {
 
-  if (getenv("AFL_LLVM_ONLY_FSRV")) {
+  if (afl_env_get("AFL_LLVM_ONLY_FSRV")) {
 
     if (!be_quiet) { DEBUGF("SAND: Coverage instrumentation disabled\n"); }
     return;
@@ -2400,9 +2404,9 @@ void add_lto_linker(aflcc_state_t *aflcc) {
   unsetenv("AFL_LD_CALLER");
 
   u8 *ld_path = NULL;
-  if (getenv("AFL_REAL_LD")) {
+  if (afl_env_get("AFL_REAL_LD")) {
 
-    ld_path = strdup(getenv("AFL_REAL_LD"));
+    ld_path = strdup(afl_env_get("AFL_REAL_LD"));
 
   } else {
 
@@ -2476,7 +2480,7 @@ void add_runtime(aflcc_state_t *aflcc) {
   }
 
   if (aflcc->compiler_mode != GCC_PLUGIN && aflcc->compiler_mode != GCC &&
-      !getenv("AFL_LLVM_NO_RPATH")) {
+      !afl_env_get("AFL_LLVM_NO_RPATH")) {
 
     // in case LLVM is installed not via a package manager or "make install"
     // e.g. compiled download or compiled from github then its ./lib directory
@@ -2626,7 +2630,7 @@ void add_runtime(aflcc_state_t *aflcc) {
 /* Add params to launch the gcc plugins for instrumentation. */
 void add_gcc_plugin(aflcc_state_t *aflcc) {
 
-  if (getenv("AFL_GCC_ONLY_FSRV")) {
+  if (afl_env_get("AFL_GCC_ONLY_FSRV")) {
 
     if (!be_quiet) { DEBUGF("SAND: Coverage instrumentation disabled\n"); }
     return;
@@ -2677,8 +2681,9 @@ char *get_opt_level() {
 /* Add some miscellaneous params required by our instrumentation. */
 void add_misc_params(aflcc_state_t *aflcc) {
 
-  if (getenv("AFL_NO_BUILTIN") || getenv("AFL_LLVM_LAF_TRANSFORM_COMPARES") ||
-      getenv("AFL_LLVM_LAF_ALL") || use_compare_observer_passes(aflcc) ||
+  if (afl_env_get("AFL_NO_BUILTIN") ||
+      afl_env_get("AFL_LLVM_LAF_TRANSFORM_COMPARES") ||
+      afl_env_get("AFL_LLVM_LAF_ALL") || use_compare_observer_passes(aflcc) ||
       aflcc->lto_mode) {
 
     insert_param(aflcc, "-fno-builtin-strcmp");
@@ -2695,7 +2700,7 @@ void add_misc_params(aflcc_state_t *aflcc) {
 
   if (!aflcc->have_pic) { insert_param(aflcc, "-fPIC"); }
 
-  if (getenv("AFL_HARDEN")) {
+  if (afl_env_get("AFL_HARDEN")) {
 
     insert_param(aflcc, "-fstack-protector-all");
 
@@ -2703,7 +2708,7 @@ void add_misc_params(aflcc_state_t *aflcc) {
 
   }
 
-  if (!getenv("AFL_DONT_OPTIMIZE")) {
+  if (!afl_env_get("AFL_DONT_OPTIMIZE")) {
 
     insert_param(aflcc, "-g");
     if (!aflcc->have_o) insert_param(aflcc, get_opt_level());
@@ -3656,7 +3661,7 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
 
     }
 
-    if (getenv("AFL_LLVM_DICT2FILE")) {
+    if (afl_env_get("AFL_LLVM_DICT2FILE")) {
 
       load_llvm_pass(aflcc, "afl-llvm-dict2file.so");
 
@@ -3667,21 +3672,23 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
     if (aflcc->c11_mode) { load_llvm_pass(aflcc, "afl-c11-pass.so"); }
 
     // laf
-    if (getenv("LAF_SPLIT_SWITCHES") || getenv("AFL_LLVM_LAF_SPLIT_SWITCHES")) {
+    if (afl_env_get("LAF_SPLIT_SWITCHES") ||
+        afl_env_get("AFL_LLVM_LAF_SPLIT_SWITCHES")) {
 
       load_llvm_pass(aflcc, "split-switches-pass.so");
 
     }
 
-    if (getenv("LAF_TRANSFORM_COMPARES") ||
-        getenv("AFL_LLVM_LAF_TRANSFORM_COMPARES")) {
+    if (afl_env_get("LAF_TRANSFORM_COMPARES") ||
+        afl_env_get("AFL_LLVM_LAF_TRANSFORM_COMPARES")) {
 
       load_llvm_pass(aflcc, "compare-transform-pass.so");
 
     }
 
-    if (getenv("LAF_SPLIT_COMPARES") || getenv("AFL_LLVM_LAF_SPLIT_COMPARES") ||
-        getenv("AFL_LLVM_LAF_SPLIT_FLOATS")) {
+    if (afl_env_get("LAF_SPLIT_COMPARES") ||
+        afl_env_get("AFL_LLVM_LAF_SPLIT_COMPARES") ||
+        afl_env_get("AFL_LLVM_LAF_SPLIT_FLOATS")) {
 
       load_llvm_pass(aflcc, "split-compares-pass.so");
 
@@ -3741,8 +3748,8 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
        ASAN at startup and disables ALLOCSIZE/DERIVE to avoid
        double-instrumentation, so this combination is a silent no-op
        at runtime — warn at compile time. */
-    if (getenv("AFL_LLVM_BUG_ALLOCSIZE_DERIVE") &&
-        (getenv("AFL_USE_ASAN") || aflcc->have_asan)) {
+    if (afl_env_get("AFL_LLVM_BUG_ALLOCSIZE_DERIVE") &&
+        (afl_env_get("AFL_USE_ASAN") || aflcc->have_asan)) {
 
       if (!be_quiet) {
 
@@ -3762,7 +3769,8 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
        with the AFL_LLVM_BUG=1 path (which keeps DERIVE) and broke setups that
        provide the cmp_map themselves.  DERIVE implies ALLOCSIZE, so ensure the
        OOB oracle is enabled too. */
-    if (getenv("AFL_LLVM_BUG_ALLOCSIZE_DERIVE") && !use_cmplog_passes(aflcc)) {
+    if (afl_env_get("AFL_LLVM_BUG_ALLOCSIZE_DERIVE") &&
+        !use_cmplog_passes(aflcc)) {
 
       if (!be_quiet) {
 
@@ -3780,36 +3788,38 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
     /* Bug-finding pass: enabled by any AFL_LLVM_BUG* var. Single .so handles
        all five sub-modes internally (SCALAR/BUDGET/SIZEFILL/ALLOCSIZE/SLACK).
      */
-    if (getenv("AFL_LLVM_BUG") || getenv("AFL_LLVM_BUG_SCALAR") ||
-        getenv("AFL_LLVM_BUG_SCALAR_SLICE") || getenv("AFL_LLVM_BUG_BUDGET") ||
-        getenv("AFL_LLVM_BUG_SIZEFILL") || getenv("AFL_LLVM_BUG_ALLOCSIZE") ||
-        getenv("AFL_LLVM_BUG_ALLOCSIZE_FUNCS") ||
-        getenv("AFL_LLVM_BUG_ALLOCSIZE_FREE_FUNCS") ||
-        getenv("AFL_LLVM_BUG_ALLOCSIZE_DERIVE") ||
-        getenv("AFL_LLVM_BUG_SLACK")) {
+    if (afl_env_get("AFL_LLVM_BUG") || afl_env_get("AFL_LLVM_BUG_SCALAR") ||
+        afl_env_get("AFL_LLVM_BUG_SCALAR_SLICE") ||
+        afl_env_get("AFL_LLVM_BUG_BUDGET") ||
+        afl_env_get("AFL_LLVM_BUG_SIZEFILL") ||
+        afl_env_get("AFL_LLVM_BUG_ALLOCSIZE") ||
+        afl_env_get("AFL_LLVM_BUG_ALLOCSIZE_FUNCS") ||
+        afl_env_get("AFL_LLVM_BUG_ALLOCSIZE_FREE_FUNCS") ||
+        afl_env_get("AFL_LLVM_BUG_ALLOCSIZE_DERIVE") ||
+        afl_env_get("AFL_LLVM_BUG_SLACK")) {
 
       load_llvm_pass(aflcc, "afl-llvm-bug-pass.so");
 
     }
 
-    if (getenv("AFL_LLVM_INJECTIONS_ALL") ||
-        getenv("AFL_LLVM_INJECTIONS_SQL") ||
-        getenv("AFL_LLVM_INJECTIONS_LDAP") ||
-        getenv("AFL_LLVM_INJECTIONS_XSS")) {
+    if (afl_env_get("AFL_LLVM_INJECTIONS_ALL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_SQL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_LDAP") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_XSS")) {
 
       load_llvm_pass(aflcc, "injection-pass.so");
 
     }
 
     /* Load IJON instrumentation pass when AFL_LLVM_IJON is enabled */
-    if (getenv("AFL_LLVM_IJON")) {
+    if (afl_env_get("AFL_LLVM_IJON")) {
 
       load_llvm_pass(aflcc, "afl-llvm-ijon-pass.so");
 
     }
 
     /* Include IJON header only for files that actually use IJON */
-    if (getenv("AFL_LLVM_IJON")) {
+    if (afl_env_get("AFL_LLVM_IJON")) {
 
       insert_param(aflcc, "-fpermissive");
 #ifndef __APPLE__
@@ -3827,7 +3837,7 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
           insert_param(aflcc, ijon_header);
           insert_param(aflcc, "-D_USE_IJON=1");  // Define the macro
 
-          if (getenv("AFL_DEBUG")) {
+          if (afl_env_get("AFL_DEBUG")) {
 
             SAYF("Including IJON header for file: %s\n", source_file);
 
@@ -3841,7 +3851,7 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
 
       } else {
 
-        if (getenv("AFL_DEBUG") && source_file) {
+        if (afl_env_get("AFL_DEBUG") && source_file) {
 
           SAYF("Skipping IJON header for file: %s (no IJON usage detected)\n",
                source_file);
@@ -3937,18 +3947,18 @@ int main(int argc, char **argv, char **envp) {
 
     }
 
-    if (getenv("AFL_LLVM_DICT2FILE")) {
+    if (afl_env_get("AFL_LLVM_DICT2FILE")) {
 
       WARNF("DICT2FILE support requires LLVM14+");
       unsetenv("AFL_LLVM_DICT2FILE");
 
     }
 
-    if (getenv("AFL_LLVM_LAF_SPLIT_SWITCHES") ||
-        getenv("AFL_LLVM_LAF_SPLIT_COMPARES") ||
-        getenv("AFL_LLVM_LAF_SPLIT_FLOATS") ||
-        getenv("AFL_LLVM_LAF_TRANSFORM_COMPARES") ||
-        getenv("AFL_LLVM_LAF_ALL")) {
+    if (afl_env_get("AFL_LLVM_LAF_SPLIT_SWITCHES") ||
+        afl_env_get("AFL_LLVM_LAF_SPLIT_COMPARES") ||
+        afl_env_get("AFL_LLVM_LAF_SPLIT_FLOATS") ||
+        afl_env_get("AFL_LLVM_LAF_TRANSFORM_COMPARES") ||
+        afl_env_get("AFL_LLVM_LAF_ALL")) {
 
       WARNF("AFL_LLVM_LAF support requires LLVM14+");
       unsetenv("AFL_LLVM_LAF_SPLIT_SWITCHES");
@@ -3959,10 +3969,10 @@ int main(int argc, char **argv, char **envp) {
 
     }
 
-    if (getenv("AFL_LLVM_INJECTIONS_ALL") ||
-        getenv("AFL_LLVM_INJECTIONS_SQL") ||
-        getenv("AFL_LLVM_INJECTIONS_LDAP") ||
-        getenv("AFL_LLVM_INJECTIONS_XSS")) {
+    if (afl_env_get("AFL_LLVM_INJECTIONS_ALL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_SQL") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_LDAP") ||
+        afl_env_get("AFL_LLVM_INJECTIONS_XSS")) {
 
       WARNF("AFL_LLVM_INJECTIONS support requires LLVM14+");
       unsetenv("AFL_LLVM_INJECTIONS_ALL");
