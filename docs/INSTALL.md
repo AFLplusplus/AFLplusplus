@@ -250,8 +250,13 @@ make SYS=QNX ARCH=x86_64 CC="qcc -Vgcc_ntox86_64" AFL_NO_X86=1 NO_PYTHON=1 \
   afl-fuzz afl-showmap afl-tmin afl-analyze afl-gotcpu afl-cmin
 ```
 
+(for aarch64le: `ARCH=aarch64 CC="qcc -Vgcc_ntoaarch64le"`)
+
 Compile targets with `AFL_CC=qcc ./afl-gcc-fast -Vgcc_ntox86_64` (or
-`AFL_CXX=q++ ./afl-g++-fast`); `AFL_USE_ASAN=1` links the SDK's ASan runtime.
-On the target, run ASan builds with ASLR off (`on -ad ./afl-fuzz -m none ...`)
-and with the SDK's `libasan.so.8` on `LD_LIBRARY_PATH`. QNX has no SysV shared
+`AFL_CXX=q++ ./afl-g++-fast`). `qcc` does not link sanitizer runtimes, so
+`afl-cc` adds the SDK's libasan, libubsan and liblsan for ASan, UBSan and
+LSan builds; the SDK has no ThreadSanitizer runtime. These libraries are not in
+the default target image: copy them from the SDK (`libasan.so.8`,
+`libubsan.so.1`, `liblsan.so.0`) and put them on `LD_LIBRARY_PATH`. Run ASan
+builds with ASLR off (`on -ad ./afl-fuzz -m none ...`). QNX has no SysV shared
 memory, so the QNX build always uses `USEMMAP` (`shm_open`).

@@ -200,7 +200,9 @@ typedef struct aflcc_state {
   int passthrough;
 
   u8 target_qnx;                       /* Cross-compiling for QNX (qcc)     */
+  u8 qnx_qcc;                          /* qcc/q++: links no sanitizer rt    */
   u8 need_ubsan_rt;                    /* -fsanitize= names a UBSan check   */
+  u8 no_default_libs;                  /* -nostdlib or -nodefaultlibs       */
 
 } aflcc_state_t;
 
@@ -1505,8 +1507,12 @@ void add_real_argv0(aflcc_state_t *aflcc) {
      (ntox86_64-gcc, x86_64-pc-nto-qnx8.0.0-gcc, ...) by name. */
   u8 *cc_base = strrchr(compiler_path, '/');
   cc_base = cc_base ? cc_base + 1 : compiler_path;
-  if (!strncmp(cc_base, "qcc", 3) || !strncmp(cc_base, "q++", 3) ||
-      !strncmp(cc_base, "nto", 3) || strstr(cc_base, "-nto-qnx")) {
+  if (!strncmp(cc_base, "qcc", 3) || !strncmp(cc_base, "q++", 3)) {
+
+    aflcc->target_qnx = 1;
+    aflcc->qnx_qcc = 1;
+
+  } else if (!strncmp(cc_base, "nto", 3) || strstr(cc_base, "-nto-qnx")) {
 
     aflcc->target_qnx = 1;
 
@@ -2330,6 +2336,21 @@ param_st parse_linking_params(aflcc_state_t *aflcc, u8 *cur_argv, u8 scan,
 
     }
 
+  } else if (!strcmp(cur_argv, "-nostdlib") ||
+
+             !strcmp(cur_argv, "-nodefaultlibs")) {
+
+    if (scan) {
+
+      aflcc->no_default_libs = 1;
+      final_ = PARAM_SCAN;
+
+    } else {
+
+      final_ = PARAM_KEEP;
+
+    }
+
   } else if (!strcmp(cur_argv, "-Wl,-r") || !strcmp(cur_argv, "-Wl,-i") ||
 
              !strcmp(cur_argv, "-Wl,--relocatable") ||
@@ -2610,15 +2631,22 @@ void add_runtime(aflcc_state_t *aflcc) {
       insert_param(aflcc, "-ldl");
   #endif
 
-    /* QNX's qcc compiles for -fsanitize=... but does not link the sanitizer
-       runtimes itself. */
-    if (aflcc->target_qnx && !aflcc->shared_linking &&
-        !aflcc->partial_linking) {
+    /* QNX's qcc and q++ compile for -fsanitize=... but do not link the
+       sanitizer runtimes (QNX's gcc does, so it is left alone). Add them on
+       the links where GCC's own driver does: programs and shared objects
+       alike, but not -r and not with -nostdlib or -nodefaultlibs. libubsan
+       is only called from instrumented code, so it is linked as needed:
+       trap mode or a later -fno-sanitize= leaves no calls and no
+       dependency. QNX 8.0 ships no libtsan; asking for it makes the link say
+       so, as GCC's does. add_sanitizers() has set have_* from AFL_USE_*. */
+    if (aflcc->qnx_qcc && !aflcc->partial_linking && !aflcc->no_default_libs) {
 
-      if (aflcc->have_asan || getenv("AFL_USE_ASAN"))
-        insert_param(aflcc, "-lasan");
-      if (aflcc->have_ubsan || aflcc->need_ubsan_rt || getenv("AFL_USE_UBSAN"))
-        insert_param(aflcc, "-lubsan");
+      if (aflcc->have_asan) insert_param(aflcc, "-lasan");
+      if (aflcc->have_ubsan || aflcc->need_ubsan_rt)
+        insert_param(aflcc, "-Wl,--push-state,--as-needed,-lubsan,--pop-state");
+      if (aflcc->have_tsan) insert_param(aflcc, "-ltsan");
+      if (aflcc->have_lsan && !aflcc->have_asan && !aflcc->have_tsan)
+        insert_param(aflcc, "-llsan");
 
     }
 
