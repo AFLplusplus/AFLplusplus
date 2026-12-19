@@ -897,7 +897,9 @@ or honggfuzz.
   `GRUB_CMDLINE_LINUX_DEFAULT="ibpb=off ibrs=off kpti=off l1tf=off mds=off
   mitigations=off no_stf_barrier noibpb noibrs nopcid nopti
   nospec_store_bypass_disable nospectre_v1 nospectre_v2 pcid=off pti=off
-  spec_store_bypass_disable=off spectre_v2=off stf_barrier=off"`; then
+  spec_store_bypass_disable=off spectre_v2=off stf_barrier=off
+  init_on_alloc=0 init_on_free=0 randomize_kstack_offset=off
+  split_lock_detect=off"`; then
   `update-grub` and `reboot` (warning: makes the system more insecure) - you can
   also just run `sudo afl-persistent-config`.
 * Linux: Running on an `ext2` filesystem with `noatime` mount option will be a

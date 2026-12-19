@@ -52,6 +52,7 @@
   - afl-addseeds
     - handle paths with spaces and special characters (thanks to
       @sahilphad07-sudo)
+  - afl-system-config/afl-persistent-config updated for more performance
   - frida_mode:
     - bump to 17.24.3
     - iOS: prefetch uses anonymous shared memory, System V shm killed the
