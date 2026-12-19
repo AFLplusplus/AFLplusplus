@@ -26,6 +26,7 @@
       the same binary twice (thanks to @martinus)
     - invalid `AFL_CRASH_EXITCODE` values (e.g. `abc`, `1x`) are now rejected
       by all tools (thanks to @raaller)
+    - 32-bit Linux with a 64-bit `time_t` (musl) and riscv now build and work
   - afl-cc
     - fix fork server crash with signal 11 before the first input for targets
       that define their own `getenv()` and have more than 64k edges (regression

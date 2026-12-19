@@ -92,6 +92,9 @@ __attribute__((weak)) void __sanitizer_symbolize_pc(void *, const char *fmt,
   #include <linux/futex.h>
   #include <sys/prctl.h>
   #include <sys/syscall.h>
+  #if !defined(__NR_futex) && defined(__NR_futex_time64)
+    #define __NR_futex __NR_futex_time64
+  #endif
 
 static inline long sys_futex(void *uaddr, int op, int val,
                              const struct timespec *timeout, void *uaddr2,
