@@ -357,8 +357,12 @@ ifeq "$(ARCH)" "aarch64"
   endif
 endif
 
+ifeq "$(SYS)$(ARCH)" "Linuxx86_64"
+  HEXCITE_LIB = libhexcite_trap.so
+endif
+
 .PHONY: all
-all:	test_x86 test_shm test_python ready $(PROGS) libhexcite_trap.so llvm gcc_plugin test_build all_done
+all:	test_x86 test_shm test_python ready $(PROGS) $(HEXCITE_LIB) llvm gcc_plugin test_build all_done
 	-$(MAKE) -C utils/aflpp_driver
 	@echo
 	@echo

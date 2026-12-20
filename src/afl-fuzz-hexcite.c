@@ -15,8 +15,11 @@
  */
 
 #include "afl-fuzz.h"
-#include <elf.h>
-#include <sys/shm.h>
+
+#if defined(__linux__) && defined(__x86_64__)
+
+  #include <elf.h>
+  #include <sys/shm.h>
 
 /* ---- helpers ---------------------------------------------------------- */
 
@@ -636,8 +639,8 @@ static void hexcite_trap_warmup(afl_state_t *afl, u8 *cur_buf, u32 cur_len,
    Writes rows in the hexcite-mapper.py format so the regular loader is used:
    index, block address, patched address, 1, the interrupt byte. */
 
-#define HEXCITE_BB_ADDR_MAP_VERSION 3
-#define HEXCITE_BBAM_CALLSITES 0x20     /* "CallsiteEndOffsets" feature bit */
+  #define HEXCITE_BB_ADDR_MAP_VERSION 3
+  #define HEXCITE_BBAM_CALLSITES 0x20   /* "CallsiteEndOffsets" feature bit */
 
 static u64 hexcite_uleb(const u8 *d, u64 len, u64 *pos) {
 
@@ -1292,4 +1295,50 @@ void hexcite_write_stats(afl_state_t *afl, FILE *f) {
       (unsigned long long)h->trap_unhandled);
 
 }
+
+#else
+
+/* HeXcite needs ELF, x86-64 int3 patching and the Linux ucontext layout. */
+
+void hexcite_init(afl_state_t *afl) {
+
+  if (getenv("AFL_HEXCITE_ORACLE")) {
+
+    FATAL("HeXcite is only supported on Linux x86_64");
+
+  }
+
+}
+
+void hexcite_deinit(afl_state_t *afl) {
+
+  (void)afl;
+
+}
+
+fsrv_run_result_t hexcite_run_target(afl_state_t *afl, u8 *mem, u32 len,
+                                     u32 tmout) {
+
+  (void)afl;
+  (void)mem;
+  (void)len;
+  (void)tmout;
+  return FSRV_RUN_ERROR;
+
+}
+
+void hexcite_on_new_coverage(afl_state_t *afl) {
+
+  (void)afl;
+
+}
+
+void hexcite_write_stats(afl_state_t *afl, FILE *f) {
+
+  (void)afl;
+  (void)f;
+
+}
+
+#endif
 
