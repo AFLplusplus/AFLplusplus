@@ -92,7 +92,7 @@ static void on_trap(int sig, siginfo_t *si, void *vctx) {
     long      pg = sysconf(_SC_PAGESIZE);
     uintptr_t page = (uintptr_t)addr & ~((uintptr_t)pg - 1);
     int       prot = ((seg->p_flags & PF_R) ? PROT_READ : 0) |
-                     ((seg->p_flags & PF_X) ? PROT_EXEC : 0);
+               ((seg->p_flags & PF_X) ? PROT_EXEC : 0);
 
     if (mprotect((void *)page, pg, prot | PROT_WRITE) != 0) { _exit(70); }
     *p = orig[off];
@@ -200,3 +200,4 @@ __attribute__((constructor(101))) static void hexcite_trap_init(void) {
   sigaction(SIGTRAP, &sa, NULL);
 
 }
+

@@ -13,10 +13,11 @@
 
 struct hexcite_hits {
 
-  uint32_t count;                     /* hits recorded so far (may exceed CAP) */
+  uint32_t count;                  /* hits recorded so far (may exceed CAP) */
   uint32_t reserved;
-  uint64_t addr[HEXCITE_HITS_CAP];    /* oracle virtual addresses, 0 = unwritten */
+  uint64_t addr[HEXCITE_HITS_CAP]; /* oracle virtual addresses, 0 = unwritten */
 
 };
 
 #endif
+
