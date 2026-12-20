@@ -62,9 +62,37 @@ Environment variables:
 
 * `AFL_HEXCITE_ORACLE` - path of the oracle binary (the one `zafl.sh -f` wrote to `oracleDir/c.out`).
   A patched copy, `hexcite_oracle`, is made in the output directory; the original is never modified.
-* `AFL_HEXCITE_BBMAP` - the block map written by `hexcite-mapper.py`.
+* `AFL_HEXCITE_BBMAP` - the block map written by `hexcite-mapper.py`. Optional in trap mode when the
+  oracle was built by clang (see below).
 
 HeXcite is off unless `AFL_HEXCITE_ORACLE` is set.
+
+### Building with clang instead of ZAFL (trap mode)
+
+The oracle can also come straight from clang, with no rewriting and no block map file. clang can
+record the address of every basic block in the binary (`-fbasic-block-address-map`, clang 21 or
+newer): the `.llvm_bb_addr_map` section is not loaded at run time and the code is not changed, so
+the oracle is an ordinary optimized binary. `afl-fuzz` reads the section itself.
+
+```sh
+# oracle: forkserver only (no coverage), plus the block address map. Must be non-PIE.
+AFL_LLVM_ONLY_FSRV=1 afl-clang-fast -O2 -fno-pie -no-pie -fcf-protection=none \
+    -fbasic-block-address-map target.c -o target.oracle
+# tracer: the normal afl-clang-fast build
+afl-clang-fast -O2 -fno-pie -no-pie -fcf-protection=none target.c -o target.tracer
+
+# the tracer's map size (the oracle's own forkserver never writes coverage)
+AFL_DUMP_MAP_SIZE=1 ./target.tracer
+
+AFL_MAP_SIZE=<that size> AFL_HEXCITE_MODE=trap AFL_HEXCITE_ORACLE=target.oracle \
+  afl-fuzz -i in -o out -- target.tracer @@
+```
+
+Leave `AFL_HEXCITE_BBMAP` unset. This only works with `AFL_HEXCITE_MODE=trap`: `id` mode needs a
+block id that means the same block in both binaries, which only ZAFL's two rewrites of one
+original provide. Only the layout clang 21 writes (version 3 of the section) is understood;
+anything else is rejected with a message. Build every object (including static libraries and
+C++ sources) with the flag so their blocks are covered. Blocks in shared libraries are not.
 
 ### Modes: `id` and `trap`
 

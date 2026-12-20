@@ -802,6 +802,9 @@ checks or alter some of the more exotic semantics of the tool:
   - `AFL_HEXCITE_ORACLE` and `AFL_HEXCITE_BBMAP` enable HeXcite's oracle/tracer
     fuzzing: the path of the interrupt-patched oracle binary and of the block map
     produced by `hexcite-mapper.py`. The binary on the command line is the tracer.
+    With `AFL_HEXCITE_MODE=trap` the block map may be left out if the oracle was
+    built by clang with `-fbasic-block-address-map`; the blocks are then read from
+    the oracle's `.llvm_bb_addr_map` section.
     `AFL_HEXCITE_MODE` is `id` (default) or `trap`, and `AFL_HEXCITE_TRAP_LIB` is the
     path of `libhexcite_trap.so` for `trap` mode. See [README.hexcite](../README.hexcite).
 

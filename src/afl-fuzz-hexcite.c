@@ -139,6 +139,8 @@ static void hexcite_start_oracle(afl_state_t *afl) {
 
   hexcite_state_t *h = &afl->hexcite;
 
+  if (afl->stop_soon) { return; }
+
   /* The shared map is the tracer's; make sure we use the current one. */
   h->oracle.trace_bits = afl->fsrv.trace_bits;
   h->oracle.child_sync_offset = afl->fsrv.child_sync_offset;
@@ -164,9 +166,15 @@ static void hexcite_start_oracle(afl_state_t *afl) {
 
   }
 
+  /* The oracle never writes coverage, so the map size it reports (the
+     default, if it only has a forkserver) is irrelevant; do not reject it for
+     being larger than the tracer's map. */
+  h->oracle.map_size = 1U << 30;
   afl_fsrv_start(&h->oracle, afl->argv, &afl->stop_soon,
                  afl->afl_env.afl_debug_child);
-  h->oracle_running = 1;
+  h->oracle.map_size = afl->fsrv.map_size;
+  h->oracle.real_map_size = afl->fsrv.real_map_size;
+  h->oracle_running = !afl->stop_soon;
 
   if (h->trap_mode) {
 
@@ -573,6 +581,7 @@ static void hexcite_trap_start(afl_state_t *afl) {
   for (u32 tries = 0; tries < 16; tries++) {
 
     hexcite_start_oracle(afl);
+    if (afl->stop_soon) { return; }
     hexcite_trap_collect(h);
     if (!h->pending_count) { return; }
     hexcite_trap_apply(h);
@@ -618,6 +627,194 @@ static void hexcite_trap_warmup(afl_state_t *afl, u8 *cur_buf, u32 cur_len,
 
 /* Called once, after the main forkserver is up and the map size is final. */
 
+/* Block map straight from the oracle ELF. clang emits the address of every
+   basic block in an SHT_LLVM_BB_ADDR_MAP section when it is run with
+   -fbasic-block-address-map. The section is not loaded, so it costs nothing at
+   runtime. Only the layout written by clang 21 (version 3, with or without the
+   call-site offsets feature) is understood; anything else is rejected rather
+   than guessed at.
+   Writes rows in the hexcite-mapper.py format so the regular loader is used:
+   index, block address, patched address, 1, the interrupt byte. */
+
+#define HEXCITE_BB_ADDR_MAP_VERSION 3
+#define HEXCITE_BBAM_CALLSITES 0x20     /* "CallsiteEndOffsets" feature bit */
+
+static u64 hexcite_uleb(const u8 *d, u64 len, u64 *pos) {
+
+  u64 v = 0;
+  u32 shift = 0;
+  while (*pos < len) {
+
+    u8 b = d[(*pos)++];
+    if (shift < 64) { v |= (u64)(b & 0x7f) << shift; }
+    shift += 7;
+    if (!(b & 0x80)) { return v; }
+
+  }
+
+  FATAL("HeXcite: truncated .llvm_bb_addr_map");
+  return 0;
+
+}
+
+static u32 hexcite_bbmap_from_elf(const char *orc, const char *out_path) {
+
+  Elf64_Ehdr eh;
+  FILE      *f = fopen(orc, "rb");
+  if (!f) { PFATAL("HeXcite: unable to open '%s'", orc); }
+  if (fread(&eh, sizeof(eh), 1, f) != 1 ||
+      memcmp(eh.e_ident, ELFMAG, SELFMAG) ||
+      eh.e_ident[EI_CLASS] != ELFCLASS64 || !eh.e_shnum ||
+      eh.e_shstrndx >= eh.e_shnum) {
+
+    FATAL("HeXcite: '%s' is not a 64-bit ELF with section headers", orc);
+
+  }
+
+  Elf64_Shdr *sh = ck_alloc(sizeof(Elf64_Shdr) * eh.e_shnum);
+  if (fseek(f, eh.e_shoff, SEEK_SET) != 0 ||
+      fread(sh, sizeof(Elf64_Shdr), eh.e_shnum, f) != eh.e_shnum) {
+
+    FATAL("HeXcite: unable to read section headers of '%s'", orc);
+
+  }
+
+  Elf64_Shdr *strs = &sh[eh.e_shstrndx];
+  char       *names = ck_alloc(strs->sh_size + 1);
+  if (fseek(f, strs->sh_offset, SEEK_SET) != 0 ||
+      fread(names, 1, strs->sh_size, f) != strs->sh_size) {
+
+    FATAL("HeXcite: unable to read section names of '%s'", orc);
+
+  }
+
+  Elf64_Shdr *map = NULL;
+  for (int i = 0; i < eh.e_shnum; i++) {
+
+    if (sh[i].sh_name < strs->sh_size &&
+        !strcmp(names + sh[i].sh_name, ".llvm_bb_addr_map")) {
+
+      map = &sh[i];
+      break;
+
+    }
+
+  }
+
+  if (!map) {
+
+    FATAL(
+        "HeXcite: '%s' has no .llvm_bb_addr_map section. Build the oracle with "
+        "clang -fbasic-block-address-map (clang 19 or newer), or pass "
+        "AFL_HEXCITE_BBMAP.",
+        orc);
+
+  }
+
+  u8 *d = ck_alloc(map->sh_size + 1);
+  if (fseek(f, map->sh_offset, SEEK_SET) != 0 ||
+      fread(d, 1, map->sh_size, f) != map->sh_size) {
+
+    FATAL("HeXcite: unable to read .llvm_bb_addr_map of '%s'", orc);
+
+  }
+
+  fclose(f);
+
+  hexcite_phdrs_t ph;
+  hexcite_load_phdrs(orc, &ph);
+  if (ph.type != ET_EXEC) {
+
+    FATAL(
+        "HeXcite needs a non-PIE oracle (ET_EXEC); '%s' is not. Link it with "
+        "-no-pie.",
+        orc);
+
+  }
+
+  FILE *out = fopen(out_path, "w");
+  if (!out) { PFATAL("HeXcite: unable to create '%s'", out_path); }
+
+  u64 pos = 0, len = map->sh_size;
+  u32 rows = 0, skipped = 0;
+  while (pos < len) {
+
+    if (len - pos < 10) { FATAL("HeXcite: truncated .llvm_bb_addr_map"); }
+    u8 version = d[pos++];
+    u8 feature = d[pos++];
+    if (version != HEXCITE_BB_ADDR_MAP_VERSION ||
+        (feature & ~HEXCITE_BBAM_CALLSITES)) {
+
+      FATAL(
+          "HeXcite: unsupported .llvm_bb_addr_map (version %u, features 0x%x). "
+          "Only version %u, as written by clang 21 with plain "
+          "-fbasic-block-address-map (no PGO or basic-block-sections), is "
+          "understood; or pass AFL_HEXCITE_BBMAP.",
+          version, feature, HEXCITE_BB_ADDR_MAP_VERSION);
+
+    }
+
+    u64 func;
+    memcpy(&func, d + pos, 8);
+    pos += 8;
+    u64 nbb = hexcite_uleb(d, len, &pos);
+    u64 prev_end = 0;
+    for (u64 i = 0; i < nbb; i++) {
+
+      hexcite_uleb(d, len, &pos);                                     /* id */
+      u64 off = prev_end + hexcite_uleb(d, len, &pos);
+      u64 size = 0;
+      if (feature & HEXCITE_BBAM_CALLSITES) {
+
+        /* the block is split at its calls: the size is the sum of the
+           call-end deltas plus the remainder that follows */
+        u64 ncs = hexcite_uleb(d, len, &pos);
+        for (u64 c = 0; c < ncs; c++) {
+
+          size += hexcite_uleb(d, len, &pos);
+
+        }
+
+      }
+
+      size += hexcite_uleb(d, len, &pos);
+      hexcite_uleb(d, len, &pos);                               /* metadata */
+      prev_end = off + size;
+      if (!size) { continue; }                    /* empty: no code to trap */
+
+      u64 va = func + off;
+      if (hexcite_va_to_off(&ph, va) < 0) {
+
+        ++skipped;
+        continue;
+
+      }
+
+      /* the byte written is an interrupt; the original is restored from the
+         pristine oracle */
+      fprintf(out, "%u, %llx, %llx, 1, cc\n", ++rows, (unsigned long long)va,
+              (unsigned long long)va);
+
+    }
+
+  }
+
+  fclose(out);
+  ck_free(ph.ph);
+  ck_free(d);
+  ck_free(names);
+  ck_free(sh);
+  if (skipped) {
+
+    WARNF("HeXcite: %u basic blocks are not backed by the oracle file",
+          skipped);
+
+  }
+
+  return rows;
+
+}
+
 void hexcite_init(afl_state_t *afl) {
 
   hexcite_state_t *h = &afl->hexcite;
@@ -625,13 +822,6 @@ void hexcite_init(afl_state_t *afl) {
   char            *bbm = getenv("AFL_HEXCITE_BBMAP");
 
   if (!orc) { return; }
-  if (!bbm) {
-
-    FATAL(
-        "AFL_HEXCITE_BBMAP (from hexcite-mapper.py) is required together "
-        "with AFL_HEXCITE_ORACLE");
-
-  }
 
   if (afl->non_instrumented_mode || afl->no_forkserver ||
       afl->persistent_mode || afl->fsrv.qemu_mode || afl->fsrv.frida_mode ||
@@ -651,6 +841,24 @@ void hexcite_init(afl_state_t *afl) {
   } else if (mode && strcmp(mode, "id")) {
 
     FATAL("AFL_HEXCITE_MODE must be 'id' (default) or 'trap'");
+
+  }
+
+  if (!bbm) {
+
+    /* No block map given: take the blocks from the clang-built oracle */
+    if (!h->trap_mode) {
+
+      FATAL(
+          "id mode needs AFL_HEXCITE_BBMAP (from hexcite-mapper.py). Without "
+          "a block map, use AFL_HEXCITE_MODE=trap with an oracle built by "
+          "clang -fbasic-block-address-map.");
+
+    }
+
+    bbm = alloc_printf("%s/hexcite_bbmap", afl->out_dir);
+    u32 n = hexcite_bbmap_from_elf(orc, bbm);
+    OKF("HeXcite: %u basic blocks read from the oracle's .llvm_bb_addr_map", n);
 
   }
 
@@ -938,6 +1146,8 @@ fsrv_run_result_t hexcite_run_target(afl_state_t *afl, u8 *buf, u32 len,
     hexcite_start_oracle(afl);
 
   }
+
+  if (afl->stop_soon) { return FSRV_RUN_OK; }
 
   fsrv_run_result_t fault = fuzz_run_target(afl, &h->oracle, timeout);
 
