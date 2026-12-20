@@ -1559,7 +1559,15 @@ u8 __attribute__((hot)) common_fuzz_stuff(afl_state_t *afl, u8 *out_buf,
 
   }
 
-  fault = fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
+  if (unlikely(afl->hexcite.enabled)) {
+
+    fault = hexcite_run_target(afl, out_buf, len, afl->fsrv.exec_tmout);
+
+  } else {
+
+    fault = fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
+
+  }
 
   if (afl->stop_soon) { return 1; }
 

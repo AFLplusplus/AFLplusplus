@@ -3221,6 +3221,8 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
   }
 
+  hexcite_init(afl);
+
   load_auto(afl);
 
   if (afl->extras_dir_cnt) {
@@ -3987,6 +3989,7 @@ void stop_fuzzing(afl_state_t *afl) {
   }
 
   if (afl->cmplog_binary) { afl_fsrv_deinit(&afl->cmplog_fsrv); }
+  hexcite_deinit(afl);
 
   /* remove tmpfile */
   if (!afl->in_place_resume && afl->fsrv.out_file) {

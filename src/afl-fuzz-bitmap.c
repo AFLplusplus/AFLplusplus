@@ -655,6 +655,15 @@ static inline void calculate_new_bits_if_necessary(afl_state_t *afl,
 
   }
 
+  /* HeXcite trap mode: the oracle reached new blocks; keep the input even if
+     the tracer's (possibly collided) map shows nothing new. */
+  if (unlikely(afl->hexcite.force_save) &&
+      !(*new_bits & NEW_BITS_COVERAGE_MASK)) {
+
+    *new_bits |= 2;
+
+  }
+
   *bits_counted = true;
 
 }
@@ -1310,6 +1319,10 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
       vp_restore_suppressed = 1;
 
     }
+
+    /* HeXcite: the shared map still holds the tracer's coverage of this
+       input; the blocks it reached no longer need an oracle breakpoint. */
+    if (unlikely(afl->hexcite.enabled)) { hexcite_on_new_coverage(afl); }
 
     /* Try to calibrate inline; this also calls update_bitmap_score() when
        successful. */

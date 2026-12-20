@@ -1,0 +1,188 @@
+# HeXcite in AFL++
+
+HeXcite speeds up **binary-only** fuzzing with *coverage-preserving coverage-guided
+tracing*. This fork of AFL++ supports it natively:
+
+> Stefan Nagy, Anh Nguyen-Tuong, Jason D. Hiser, Jack W. Davidson, Matthew Hicks.
+> *Same Coverage, Less Bloat: Accelerating Binary-only Fuzzing with Coverage-preserving
+> Coverage-guided Tracing.* ACM CCS 2021.
+> Original implementation (an AFL 2.5x fork): https://github.com/FoRTE-Research/HeXcite
+
+## How it works
+
+The target is rewritten twice with [ZAFL](https://git.zephyr-software.com/opensrc/zafl):
+
+| copy | built with | purpose |
+|------|-----------|---------|
+| **oracle** | `zafl.sh ... -f` | forkserver only, no tracing. The first byte of every basic block is overwritten with `0xCC` (int3). An input only stops it (SIGTRAP) when it reaches a block that has **not been seen before**. |
+| **tracer** | `zafl.sh ... -u` | basic-block coverage. This is the normal afl-fuzz target (the binary on the command line). |
+
+Every mutated input runs on the oracle, which is as fast as an uninstrumented binary. Only an
+input that traps is re-run on the tracer. If the tracer confirms new coverage the input is
+queued, the newly covered blocks are restored in the oracle (their breakpoints are removed),
+and the oracle forkserver is restarted. Most executions therefore never pay for tracing, and
+no coverage is lost, because a block's first execution always traps.
+
+AFL++'s other machinery (scheduling, mutators, trimming, calibration, syncing) is unchanged and
+runs on the tracer.
+
+## Requirements
+
+* x86-64, 64-bit **non-PIE** ELF executables (what ZAFL's block-coverage mode and the block map support),
+  dynamically linked (libzafl is a shared library).
+* A plain forkserver target: no persistent mode, `-n`, QEMU, Frida or crash mode (`-C`).
+* A working [Zipr](https://git.zephyr-software.com/opensrc/zipr) and
+  [ZAFL](https://git.zephyr-software.com/opensrc/zafl) install, and `hexcite-mapper.py` from
+  https://git.zephyr-software.com/opensrc/HeXcite (needs Python 3 and `capstone`).
+* `core_pattern` set to `core`: `echo core | sudo tee /proc/sys/kernel/core_pattern`.
+  Otherwise each oracle SIGTRAP goes through an external core handler and looks like a timeout.
+* Test cases can be passed as a file (`@@`) or on stdin (both tested).
+
+## Usage
+
+```sh
+# 1. the two rewrites. Use the SAME map size for both (see "Map size" below)
+zafl.sh target oracle.zafl -t oracleDir -f -Z 262144
+zafl.sh target tracer.zafl -t tracerDir -u -Z 262144
+
+# 2. the oracle<->tracer block map
+hexcite-mapper.py oracleDir tracerDir bbmap mapLog
+
+# 3. fuzz. The tracer is the command-line target.
+AFL_MAP_SIZE=262144 AFL_SKIP_BIN_CHECK=1 \
+AFL_HEXCITE_ORACLE=oracleDir/c.out AFL_HEXCITE_BBMAP=bbmap \
+  afl-fuzz -i in -o out -- tracerDir/c.out @@
+```
+
+`AFL_SKIP_BIN_CHECK` is set by ZAFL's `set_env_vars`. Other afl-fuzz options (`-t`, `-x`, seeds, ...) are
+unchanged. Parallel fuzzing (`-M/-S`) has not been tested with HeXcite; each instance patches its own copy of the oracle
+in its own output directory.
+
+Environment variables:
+
+* `AFL_HEXCITE_ORACLE` - path of the oracle binary (the one `zafl.sh -f` wrote to `oracleDir/c.out`).
+  A patched copy, `hexcite_oracle`, is made in the output directory; the original is never modified.
+* `AFL_HEXCITE_BBMAP` - the block map written by `hexcite-mapper.py`. Optional in trap mode when the
+  oracle was built by clang (see below).
+
+HeXcite is off unless `AFL_HEXCITE_ORACLE` is set.
+
+### Building with clang instead of ZAFL (trap mode)
+
+The oracle can also come straight from clang, with no rewriting and no block map file. clang can
+record the address of every basic block in the binary (`-fbasic-block-address-map`, clang 21 or
+newer): the `.llvm_bb_addr_map` section is not loaded at run time and the code is not changed, so
+the oracle is an ordinary optimized binary. `afl-fuzz` reads the section itself.
+
+```sh
+# oracle: forkserver only (no coverage), plus the block address map. Must be non-PIE.
+AFL_LLVM_ONLY_FSRV=1 afl-clang-fast -O2 -fno-pie -no-pie -fcf-protection=none \
+    -fbasic-block-address-map target.c -o target.oracle
+# tracer: the normal afl-clang-fast build
+afl-clang-fast -O2 -fno-pie -no-pie -fcf-protection=none target.c -o target.tracer
+
+# the tracer's map size (the oracle's own forkserver never writes coverage)
+AFL_DUMP_MAP_SIZE=1 ./target.tracer
+
+AFL_MAP_SIZE=<that size> AFL_HEXCITE_MODE=trap AFL_HEXCITE_ORACLE=target.oracle \
+  afl-fuzz -i in -o out -- target.tracer @@
+```
+
+Leave `AFL_HEXCITE_BBMAP` unset. This only works with `AFL_HEXCITE_MODE=trap`: `id` mode needs a
+block id that means the same block in both binaries, which only ZAFL's two rewrites of one
+original provide. Only the layout clang 21 writes (version 3 of the section) is understood;
+anything else is rejected with a message. Build every object (including static libraries and
+C++ sources) with the flag so their blocks are covered. Blocks in shared libraries are not.
+
+### Modes: `id` and `trap`
+
+`AFL_HEXCITE_MODE` selects how the oracle's findings are used:
+
+* `id` (default) - the original HeXcite design. An oracle SIGTRAP only says "something new"; the
+  tracer re-runs the input, and the blocks its map reports (by trace-map id) are restored in the
+  oracle. Every block needs its own id, so the map size must be at least the block count
+  (see "Map size"); afl-fuzz refuses a block map in which ids are shared.
+* `trap` - the oracle reports *which* block it reached. `libhexcite_trap.so` (built with
+  afl-fuzz, found next to it or via `AFL_HEXCITE_TRAP_LIB`) is injected into the oracle with
+  `LD_PRELOAD`. Its SIGTRAP handler puts the block's original byte back (in that process only),
+  logs the block's address in shared memory and resumes, so the run finishes normally. afl-fuzz
+  restores the logged blocks in the oracle file and keeps the input whatever the tracer's map says.
+  Blocks are identified by address, so shared ids are harmless to the oracle; the tracer's map is
+  merely coarser. The cost is one extra shared-memory read per run, and the oracle restart per
+  new-block input both modes already pay. Startup code that runs before the oracle's forkserver
+  needs no special handling. The oracle must be non-PIE. The library also keeps programs from
+  blocking SIGTRAP (liblzma blocks every signal in its worker threads, which would otherwise kill
+  the oracle with an unhandleable SIGTRAP; `trap_unhandled` counts any remaining case).
+
+Both modes use the same rewritten binaries, so they can be compared on identical inputs. For a
+build with colliding ids, rewrite with `zafl.sh --block-id-collisions warn` (the default) and use
+`trap`; for `id` use `--block-id-collisions error`, which fails the rewrite instead of producing an
+oracle that silently misses blocks. `zax.map` lists every block in both cases.
+
+### Map size
+
+ZAFL numbers blocks with a counter modulo the map size (default 65,536). A binary with more
+instrumented blocks than that wraps around and several blocks **share an id**; `zax.map` holds
+one block per id, so the oracle is patched at the wrong blocks and the others are never
+patched. Symptoms: few or no oracle interrupts on a big target, or `trace_nnbits` being a large
+fraction of `oracle_intrpts`.
+
+`hexcite-mapper.py` detects this and tells you the map size to use. ZAFL's own count is
+`#ATTRIBUTE num_bb_instrumented=` in `tracerDir/logs/zax.log`. Because ids are sequential, any map size
+at least that large is collision-free; use the next power of two. Pass the same size to both
+`zafl.sh -Z` calls and to afl-fuzz (`AFL_MAP_SIZE`). Examples: gzip (3,707 blocks) fits the default;
+ffmpeg (70,134) needs 131072; mutool (222,755) needs 262144.
+
+## Statistics
+
+`fuzzer_stats` gains these fields (HeXcite runs only):
+
+| field | meaning |
+|-------|---------|
+| `hexcite_blocks` | blocks patched in the oracle at start |
+| `hexcite_unpatched` | blocks restored so far |
+| `oracle_execs` | inputs run on the oracle |
+| `oracle_intrpts` | oracle SIGTRAPs: guaranteed new-block signals |
+| `oracle_crashes` | oracle deaths by another signal (a genuine crash, or a side effect of patching); the tracer decides |
+| `trace_execs`, `trace_tmouts` | tracer re-runs and their timeouts |
+| `trace_nnbits` | oracle trapped but the tracer saw no unseen block. Should be tiny relative to `oracle_intrpts`; large values mean block-id collisions, nondeterminism or a mapping error |
+| `oracle_restarts` | times the oracle was restarted after restoring blocks |
+| `hexcite_mode` | `id` or `trap` |
+| `trap_hits` | trap mode: blocks the oracle reported as newly reached |
+| `trap_stray` | trap mode: logged addresses that are not in the block map (should be 0) |
+| `trap_unhandled` | trap mode: oracle runs that still died of SIGTRAP (should be 0) |
+
+## Troubleshooting
+
+* *"Old fork server model is used by the target"* - expected for ZAFL targets; harmless.
+* *"N blocks run before the oracle's forkserver and stay unpatched"* - informational. Code that runs before
+  `main` (constructors, the start of `main`) executes once in the forkserver parent, and afl-fuzz clears the map before
+  each run, so the tracer never reports it. Before the oracle is first started HeXcite probes it with a bare
+  forkserver handshake and, if it dies, bisects the patched blocks to find and restore the ones responsible.
+* *Everything looks like a timeout / execs are very slow* - check `core_pattern`.
+* *Interrupts but no new paths* - see "Map size", and check `trace_nnbits`.
+
+## Implementation notes
+
+All logic is in `src/afl-fuzz-hexcite.c` and `include/hexcite.h`. Upstream files carry only small hooks,
+guarded by `afl->hexcite.enabled`:
+
+* `afl-fuzz.c` - `hexcite_init()` after the forkserver is up; `hexcite_deinit()`.
+* `afl-fuzz-run.c` - `common_fuzz_stuff()` runs `hexcite_run_target()` instead of the tracer.
+* `afl-fuzz-bitmap.c` - `save_if_interesting()` calls `hexcite_on_new_coverage()` right before a new entry is calibrated.
+* `afl-fuzz-stats.c` - `hexcite_write_stats()`.
+
+The oracle gets its own `afl_forkserver_t` (like CmpLog) sharing the tracer's trace map. It is started
+lazily on the first input, after the seeds have been run and their blocks restored. Virtual addresses in the block
+map are turned into file offsets with the oracle's ELF `PT_LOAD` headers (modern Zipr output does not keep the old
+`offset = VA - 0x400000` layout). The tracer is re-run with stdin rewound, because the oracle and tracer
+share one stdin file offset.
+
+Not carried over from the original HeXcite: the `-O/-T/-B` options (they clash with AFL++ options; use the
+environment variables), generating the rewrites from inside the fuzzer, and QEMU mode. Jump-mistargeting edge coverage
+(`-c`) and bucketed unrolling (`-j`) are untested here.
+
+## Testing
+
+`tests/smoke/run_aflpp.sh` in the HeXcite repository rewrites a small target, maps it, runs
+afl-fuzz and checks for oracle interrupts, a saved crash and `trace_nnbits == 0`.

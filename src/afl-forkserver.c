@@ -2084,6 +2084,9 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
   if (waitpid(fsrv->fsrv_pid, &status, 0) <= 0) { PFATAL("waitpid() failed"); }
 
+  /* afl-fuzz is shutting down and has killed the fork server on purpose */
+  if (unlikely(*stop_soon_p)) { return; }
+
   char *which = fsrv->asanfuzz_binary ? "SAND"
                 : fsrv->cmplog_binary ? "CMPLOG"
                                       : "fuzzing";

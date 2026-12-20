@@ -96,6 +96,8 @@ To learn about fuzzing other targets, see:
   [docs/best_practices.md#fuzzing-a-network-service](docs/best_practices.md#fuzzing-a-network-service)
 * GUI programs:
   [docs/best_practices.md#fuzzing-a-gui-program](docs/best_practices.md#fuzzing-a-gui-program)
+* Binary-only targets with HeXcite's oracle/tracer speedup (ZAFL-rewritten x86-64 binaries):
+  [README.hexcite](README.hexcite)
 
 Step-by-step quick start:
 
