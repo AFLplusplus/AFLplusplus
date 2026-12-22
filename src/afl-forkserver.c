@@ -522,6 +522,10 @@ void afl_fsrv_init(afl_forkserver_t *fsrv) {
   fsrv->cmplog_size_derive_requested = false;
   fsrv->supports_allocsize_derive = false;
 
+  char *sticky_env = getenv("AFL_STICKY_FORKSERVER");
+  fsrv->sticky_forkserver = (sticky_env && *sticky_env) ? true : false;
+  fsrv->target_argv = NULL;
+
 #ifdef __AFL_CODE_COVERAGE
   fsrv->persistent_trace_bits = NULL;
 #endif
@@ -589,6 +593,8 @@ void afl_fsrv_init_dup(afl_forkserver_t *fsrv_to, afl_forkserver_t *from) {
   fsrv_to->qemu_bridge = from->qemu_bridge;
   fsrv_to->cmplog_size_derive_requested = from->cmplog_size_derive_requested;
   fsrv_to->supports_allocsize_derive = false;
+  fsrv_to->sticky_forkserver = from->sticky_forkserver;
+  fsrv_to->target_argv = NULL;
 
 #ifdef __AFL_CODE_COVERAGE
   fsrv_to->persistent_trace_bits = from->persistent_trace_bits;
@@ -730,8 +736,9 @@ restart_poll:
    the fuzzer wedged in this read forever. SIGKILL is delivered by the
    kernel regardless of target state, so it always unsticks waitpid().
 
-   Returns 1 on success, 0 if *stop_soon_p was raised.
-   Hard pipe errors abort via RPFATAL. */
+    Returns 1 on success, 0 if *stop_soon_p was raised, 2 if the forkserver
+   died and a sticky restart may recover. Hard pipe errors abort via
+   RPFATAL. */
 #define FORKSRV_KILL_GRACE_MS 1000U
 #if defined(__linux__) || defined(__APPLE__)
 static inline u8 read_status_or_escalate(afl_forkserver_t *fsrv,
@@ -755,6 +762,7 @@ static inline u8 read_status_or_escalate(afl_forkserver_t *fsrv,
   }
 
   if (*stop_soon_p) { return 0; }
+  if (fsrv->sticky_forkserver) { return 2; }
   RPFATAL(res, "Unable to communicate with fork server");
 
 }
@@ -964,6 +972,8 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
   u32   status;
   s32   rlen;
   char *ignore_autodict = getenv("AFL_NO_AUTODICT");
+
+  fsrv->target_argv = argv;
 
 #ifdef __linux__
   if (unlikely(fsrv->nyx_mode)) {
@@ -2670,6 +2680,35 @@ static inline void afl_fsrv_persistent_record_reset(afl_forkserver_t *fsrv) {
 
 #endif
 
+/* Restart a dead forkserver when AFL_STICKY_FORKSERVER is enabled. Returns
+   false when the option is off or there is no argv to start it with. */
+
+static u8 afl_fsrv_restart(afl_forkserver_t *fsrv, volatile u8 *stop_soon_p) {
+
+  if (!fsrv->sticky_forkserver || !fsrv->target_argv) { return false; }
+
+  WARNF(
+      "Forkserver died unexpectedly - restarting it "
+      "(AFL_STICKY_FORKSERVER).");
+
+  /* The autodictionary was already loaded on the first start. */
+  setenv("AFL_NO_AUTODICT", "1", 1);
+
+  afl_fsrv_kill(fsrv);
+  fsrv->last_run_timed_out = 0;
+
+  afl_fsrv_start(
+      fsrv, fsrv->target_argv, stop_soon_p,
+      (get_afl_env("AFL_DEBUG_CHILD") || get_afl_env("AFL_DEBUG_CHILD_OUTPUT"))
+          ? 1
+          : 0);
+  afl_fsrv_trim_extra_maps(fsrv);
+
+  if (*stop_soon_p) { return false; }
+  return true;
+
+}
+
 /* Execute target application, monitoring for timeouts. Return status
    information. The called program will update afl->fsrv->trace_bits. */
 
@@ -2678,7 +2717,8 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
 
   s32 res;
   u32 exec_ms;
-  u32 write_value = fsrv->last_run_timed_out;
+  u32 write_value;
+  u8  fsrv_restarts = 0;
 
   /* AFL_CRASH_TRACES: clear the capture buffer before each run so a crash's
      trace file holds only the crashing run's own stdout/stderr, not output
@@ -2698,6 +2738,9 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
   fsrv_run_result_t retval = FSRV_RUN_OK;
   char             *persistent_out_fmt;
 #endif
+
+retry_fsrv:
+  write_value = fsrv->last_run_timed_out;
 
 #ifdef __linux__
   if (fsrv->nyx_mode) {
@@ -2829,7 +2872,28 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
 
     // EXITED or timeout/stop: read child status from forkserver pipe
   futex_read_status:
-    if (!read_status_or_escalate(fsrv, stop_soon_p)) { return 0; }
+    res = read_status_or_escalate(fsrv, stop_soon_p);
+    if (!res) { return 0; }
+    if (res == 2) {
+
+      if (!fsrv_restarts) {
+
+        if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+          fsrv_restarts = 1;
+          goto retry_fsrv;
+
+        }
+
+      } else if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+        return FSRV_RUN_NOBITS;
+
+      }
+
+      RPFATAL(-1, "Unable to communicate with fork server");
+
+    }
 
     fsrv->child_pid = -1;
     __atomic_store_n(fsrv->child_sync, AFL_CHILD_IDLE, __ATOMIC_RELEASE);
@@ -2841,6 +2905,21 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
   if ((res = write(fsrv->fsrv_ctl_fd, &write_value, 4)) != 4) {
 
     if (*stop_soon_p) { return 0; }
+    if (!fsrv_restarts) {
+
+      if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+        fsrv_restarts = 1;
+        goto retry_fsrv;
+
+      }
+
+    } else if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+      return FSRV_RUN_NOBITS;
+
+    }
+
     RPFATAL(res, "Unable to request new process from fork server (OOM?)");
 
   }
@@ -2850,6 +2929,21 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
   if ((res = read(fsrv->fsrv_st_fd, &fsrv->child_pid, 4)) != 4) {
 
     if (*stop_soon_p) { return 0; }
+    if (!fsrv_restarts) {
+
+      if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+        fsrv_restarts = 1;
+        goto retry_fsrv;
+
+      }
+
+    } else if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+      return FSRV_RUN_NOBITS;
+
+    }
+
     RPFATAL(res, "Unable to request new process from fork server (OOM?)");
 
   }
@@ -2923,7 +3017,28 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
     }
 
     // EXITED or timeout/stop: read child status from forkserver pipe
-    if (!read_status_or_escalate(fsrv, stop_soon_p)) { return 0; }
+    res = read_status_or_escalate(fsrv, stop_soon_p);
+    if (!res) { return 0; }
+    if (res == 2) {
+
+      if (!fsrv_restarts) {
+
+        if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+          fsrv_restarts = 1;
+          goto retry_fsrv;
+
+        }
+
+      } else if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+        return FSRV_RUN_NOBITS;
+
+      }
+
+      RPFATAL(-1, "Unable to communicate with fork server");
+
+    }
 
     fsrv->child_pid = -1;
     __atomic_store_n(fsrv->child_sync, AFL_CHILD_IDLE, __ATOMIC_RELEASE);
@@ -2957,6 +3072,21 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
   if (!exec_ms) {
 
     if (*stop_soon_p) { return 0; }
+    if (!fsrv_restarts) {
+
+      if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+        fsrv_restarts = 1;
+        goto retry_fsrv;
+
+      }
+
+    } else if (afl_fsrv_restart(fsrv, stop_soon_p)) {
+
+      return FSRV_RUN_NOBITS;
+
+    }
+
     SAYF("\n" cLRD "[-] " cRST
          "Unable to communicate with fork server. Some possible reasons:\n\n"
          "    - You've run out of memory. Use -m to increase the the memory "
