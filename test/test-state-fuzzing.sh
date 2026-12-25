@@ -62,11 +62,7 @@ if [ ! -x "${AFL_FUZZ}" ]; then
 
 fi
 
-# ---------------------------------------------------------------- option parsing
-
-# -J with no argument, every part on.
-# afl-fuzz -h exits non-zero, so capture first: with pipefail a direct pipe
-# would report failure even on a match.
+# afl-fuzz -h exits non-zero and we have pipefail, so no direct pipe here
 USAGE="$("${AFL_FUZZ}" -h 2>&1)"
 
 if echo "${USAGE}" | grep -qF -- "-J[letters]"; then
@@ -79,7 +75,6 @@ else
 
 fi
 
-# An unknown letter must be a hard error, not a silent no-op.
 OUT="$("${AFL_FUZZ}" -Jq -i "${WORKDIR}" -o "${WORKDIR}/o" -- /bin/true 2>&1)"
 if echo "${OUT}" | grep -q "Unknown option value 'q' in -J"; then
 
@@ -92,8 +87,7 @@ else
 
 fi
 
-# Every documented letter must be accepted. A rejected letter aborts before the
-# target check, so we look for the absence of the -J complaint specifically.
+# these all fail later because of the target, so just check for the -J error
 for letter in d c b m w; do
 
   OUT="$("${AFL_FUZZ}" "-J${letter}" -i "${WORKDIR}" -o "${WORKDIR}/o" \
@@ -108,8 +102,6 @@ done
 
 ok "-J accepts every documented letter"
 
-# ------------------------------------------------------------------- end to end
-
 if [ ! -x "${AFL_CC}" ]; then
 
   skip "afl-clang-fast not built, skipping the end-to-end part"
@@ -121,10 +113,7 @@ BIN="${WORKDIR}/test-state-machine"
 
 IJON_BUILD=1
 
-# --allow-multiple-definition is a GNU ld spelling. Apple's ld rejects it
-# outright, which made the IJON build fail for the wrong reason and quietly
-# drop the whole test to the uninstrumented fallback below. Probe for it and
-# only pass it where the linker knows it.
+# Apple's ld does not have --allow-multiple-definition
 ALLOW_MULTI=""
 printf 'int main(void) { return 0; }\n' > "${WORKDIR}/ldprobe.c"
 
@@ -206,14 +195,13 @@ has_key() {
 
 }
 
-# Baseline: without -J none of the new keys may appear. This is the guarantee
-# that the feature is genuinely inert when it is not asked for.
+# without -J there must be no state fuzzing keys
 run_afl "${WORKDIR}/out_plain"
 PLAIN="$(stats_of "${WORKDIR}/out_plain")"
 
 if [ -z "${PLAIN}" ]; then
 
-  fail "baseline run produced no fuzzer_stats"
+  fail "run without -J wrote no fuzzer_stats"
   tail -20 "${WORKDIR}/out_plain.log"
 
 else
@@ -232,14 +220,13 @@ else
 
   else
 
-    ok "no state fuzzing keys leak into a plain run"
+    ok "no state fuzzing keys without -J"
 
   fi
 
 fi
 
-# Full run with every part enabled. Bare -J does not do this any more, so the
-# letters are spelled out.
+# all letters
 if grep -qE '^#define AFL_TARGET_WATCHDOG' ../include/config.h; then
 
   ALL_LETTERS="dcbwm"
@@ -255,7 +242,7 @@ STATE="$(stats_of "${WORKDIR}/out_state")"
 
 if [ -z "${STATE}" ]; then
 
-  fail "-J${ALL_LETTERS} run produced no fuzzer_stats"
+  fail "-J${ALL_LETTERS} run wrote no fuzzer_stats"
   tail -20 "${WORKDIR}/out_state.log"
   exit ${CODE}
 
@@ -277,24 +264,24 @@ if [ -n "${MISSING}" ]; then
 
 else
 
-  ok "every state fuzzing stat is reported when every letter is asked for"
+  ok "-J${ALL_LETTERS} writes all state fuzzing stats"
 
 fi
 
 if has_key cost_prefix_pct "${STATE}"; then
 
-  fail "cost_prefix_pct is reported without a mutator that knows the boundaries"
+  fail "cost_prefix_pct is reported without a mutator that supports it"
 
 else
 
-  ok "-Jb skips the prefix decomposition when no mutator reports boundaries"
+  ok "no cost_prefix_pct without a mutator that supports it"
 
 fi
 
 MODE="$(echo "${STATE}" | grep -E '^state_mode *:' | sed 's/.*: *//')"
 if [ "${MODE}" = "${ALL_LETTERS}" ]; then
 
-  ok "-J${ALL_LETTERS} enables every part (${MODE})"
+  ok "-J${ALL_LETTERS} sets state_mode ${MODE}"
 
 else
 
@@ -307,16 +294,14 @@ DEFSTATE="$(stats_of "${WORKDIR}/out_default")"
 DEFMODE="$(echo "${DEFSTATE}" | grep -E '^state_mode *:' | sed 's/.*: *//')"
 if [ "${DEFMODE}" = "dcbm" ]; then
 
-  ok "bare -J selects the measured default set (${DEFMODE})"
+  ok "-J without letters is -J${DEFMODE}"
 
 else
 
-  fail "bare -J reported state_mode '${DEFMODE}', expected 'dcbm'"
+  fail "-J without letters reported state_mode '${DEFMODE}', expected 'dcbm'"
 
 fi
 
-# The high-water channel is part of the default set, so its stats have to be
-# there. The watchdog is not, and it reports nothing but its own letter.
 MISSING=""
 for key in hw_only_saves hw_credits hw_slots; do
 
@@ -326,44 +311,41 @@ done
 
 if [ -n "${MISSING}" ]; then
 
-  fail "bare -J did not report the high-water stats it enables:${MISSING}"
+  fail "missing fuzzer_stats keys under -J:${MISSING}"
 
 else
 
-  ok "bare -J reports the stats for every letter it enables"
+  ok "-J without letters writes the high-water stats"
 
 fi
 
 case "${DEFMODE}" in
-  *w*) fail "bare -J enabled the watchdog (${DEFMODE})" ;;
-  *) ok "bare -J leaves the watchdog off" ;;
+  *w*) fail "-J without letters enabled the watchdog (${DEFMODE})" ;;
+  *) ok "-J without letters does not enable the watchdog" ;;
 esac
 
-# Time accounting is no longer implied by -J.
 if has_key "target_time_pct" "${STATE}"; then
 
-  fail "-J alone reported target_time_pct, that needs AFL_TIME_ACCOUNTING"
+  fail "target_time_pct is reported without AFL_TIME_ACCOUNTING"
 
 else
 
-  ok "-J alone does not turn on time accounting"
+  ok "no target_time_pct without AFL_TIME_ACCOUNTING"
 
 fi
 
-# The fuzzer must actually make progress, not just report about itself.
 QCOUNT="$(echo "${STATE}" | grep -E '^corpus_count *:' | sed 's/.*: *//')"
 if [ -n "${QCOUNT}" ] && [ "${QCOUNT}" -gt 1 ]; then
 
-  ok "-J run grew the queue to ${QCOUNT} entries"
+  ok "-J run found new entries (corpus_count=${QCOUNT})"
 
 else
 
-  fail "-J run did not grow the queue (corpus_count=${QCOUNT:-none})"
+  fail "-J run found nothing (corpus_count=${QCOUNT:-none})"
   tail -20 "${WORKDIR}/out_state.log"
 
 fi
 
-# Selective letters must enable only what was asked for.
 run_afl "${WORKDIR}/out_dm" -Jdm
 DM="$(stats_of "${WORKDIR}/out_dm")"
 
@@ -382,17 +364,16 @@ if [ -n "${DM}" ]; then
 
   if has_key "contract_check" "${DM}" || has_key "cost_fork_us" "${DM}"; then
 
-    fail "-Jdm reported stats belonging to letters that were not requested"
+    fail "-Jdm wrote the stats of other letters"
 
   else
 
-    ok "-Jdm reports no stats for parts it did not enable"
+    ok "-Jdm does not write the stats of other letters"
 
   fi
 
 fi
 
-# Time accounting must be reachable without -J at all.
 export AFL_TIME_ACCOUNTING=1
 run_afl "${WORKDIR}/out_ta"
 unset AFL_TIME_ACCOUNTING

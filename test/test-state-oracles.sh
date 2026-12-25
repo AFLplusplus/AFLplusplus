@@ -13,7 +13,7 @@ RESET="\033[0m"
 
 ORACLE_DIR="${ROOT_DIR}/utils/state_oracles"
 
-printf "%b\n" "${GREY}[*] testing the state fuzzing oracle helpers${RESET}"
+printf "%b\n" "${GREY}[*] testing utils/state_oracles${RESET}"
 
 if [ ! -d "${ORACLE_DIR}" ]; then
 
@@ -22,11 +22,6 @@ if [ ! -d "${ORACLE_DIR}" ]; then
 
 fi
 
-# Every detector ships with a deliberately broken example it must flag and a
-# correct counterpart it must stay quiet on. A detector never seen to fire is
-# not known to work: a leak self-test once reported "clean" at -O1 because the
-# compiler had deleted the leak, which is why the self-tests build at -O0 with
-# -fno-builtin.
 if make -C "${ORACLE_DIR}" selftest > /tmp/afl-state-oracles.$$ 2>&1; then
 
   grep -E "^\[\+\]" /tmp/afl-state-oracles.$$

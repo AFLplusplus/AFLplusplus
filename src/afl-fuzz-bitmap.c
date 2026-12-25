@@ -215,14 +215,8 @@ u32 count_non_255_bytes(afl_state_t *afl, u8 *mem) {
 
 }
 
-/* Same count, restricted to the coverage area of an IJON map.
-
-   edges_found spans the whole map. On an IJON build that map also holds the
-   IJON areas, and with AFL_LLVM_IJON_STATE_MAX it holds one copy of the
-   coverage map per declared state - so edges_found there counts map slots and
-   is not comparable with a plain build's figure, nor between two IJON builds
-   with different state counts. This count is over region 0 only, which is
-   byte-for-byte the plain build's map, so it is comparable. */
+/* Same as above but without the IJON_SET/IJON_INC area of an IJON map. With
+   AFL_LLVM_IJON_STATE_MAX the edges of all states are counted. */
 
 u32 count_cov_non_255_bytes(afl_state_t *afl, u8 *mem) {
 
@@ -555,7 +549,7 @@ u8 *describe_op(afl_state_t *afl, u8 new_bits, size_t max_description_len) {
       ret[len_current] = '\0';
 
       ssize_t size_left =
-          real_max_len - len_current - strlen(",+cov,+vp,+hw,+sig") - 2;
+          real_max_len - len_current - strlen(",+cov,+vp,+hw,+san") - 2;
       if (is_timeout) { size_left -= strlen(",+tout"); }
       if (unlikely(size_left <= 0)) FATAL("filename got too long");
 
@@ -1328,36 +1322,40 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
     }
 
     /* add_to_queue() always advances the find clock and clears the
-       cycles-without-finds counter, but a value-profile-only entry is not a
-       coverage find. Snapshot both here and restore them below so
-       AFL_EXIT_ON_TIME, the explore/exploit switch and the havoc escalation
-       stay driven by coverage alone. */
+       cycles-without-finds counter, but an entry saved for the value profile
+       or a high-water mark alone is not a coverage find. Snapshot both here
+       and restore them below so AFL_EXIT_ON_TIME, the explore/exploit switch
+       and the havoc escalation stay driven by coverage alone. */
     u64 saved_find_time = afl->last_find_time;
     u64 saved_find_execs = afl->last_find_execs;
     u64 saved_longest_find = afl->longest_find_time;
     u64 saved_cycles_wo_finds = afl->cycles_wo_finds;
 
     u8 file_modified = add_to_queue(afl, queue_fn, len, 0);
-    if (vp_entry) {
+    if (vp_entry || unlikely(hw_entry)) {
 
       afl->last_find_time = saved_find_time;
       afl->last_find_execs = saved_find_execs;
       afl->longest_find_time = saved_longest_find;
       afl->cycles_wo_finds = saved_cycles_wo_finds;
+
+    }
+
+    if (vp_entry) {
+
       vp_mark_entry_vp_only(afl, afl->queue_top);
       afl->queue_top->vp_last_ref_cycle = afl->queue_cycle;
 
     }
+
+    state_credit_parent(afl,
+                        (new_bits & NEW_BITS_COVERAGE_MASK) && !ijon_entry);
 
     if (unlikely(hw_entry)) {
 
       afl->queue_top->hw_only = 1;
       ++afl->hw_only_admits;
       hw_admit_bound(afl);
-
-    } else if (unlikely(afl->queue_cur && afl->queue_cur->hw_only)) {
-
-      ++afl->hw_only_paid;
 
     }
 
@@ -1366,10 +1364,6 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
       afl->queue_top->ijon_only = 1;
       ++afl->ijon_only_admits;
       ijon_admit_bound(afl);
-
-    } else if (unlikely(afl->queue_cur && afl->queue_cur->ijon_only)) {
-
-      ++afl->ijon_only_paid;
 
     }
 

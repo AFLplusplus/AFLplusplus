@@ -49,6 +49,10 @@ __attribute__((weak)) void __sanitizer_symbolize_pc(void *, const char *fmt,
   #endif
 #endif
 
+#ifdef __APPLE__
+  #include <dlfcn.h>
+#endif
+
 #ifdef __ANDROID__
   #include "android-ashmem.h"
 #endif
@@ -92,6 +96,9 @@ __attribute__((weak)) void __sanitizer_symbolize_pc(void *, const char *fmt,
   #include <linux/futex.h>
   #include <sys/prctl.h>
   #include <sys/syscall.h>
+  #if !defined(__NR_futex) && defined(__NR_futex_time64)
+    #define __NR_futex __NR_futex_time64
+  #endif
 
 static inline long sys_futex(void *uaddr, int op, int val,
                              const struct timespec *timeout, void *uaddr2,
@@ -119,7 +126,7 @@ static inline void afl_sync_wake(void *uaddr) {
 
 }
 
-#elif !defined(__HAIKU__) && !defined(__OpenBSD__)
+#elif !defined(__HAIKU__) && !defined(__OpenBSD__) && !defined(__QNXNTO__)
   #include <sys/syscall.h>
 #endif
 #if !defined(__HAIKU__) && !defined(__OpenBSD__) && defined(SYS_writev)
@@ -266,12 +273,7 @@ static u8  __afl_area_initial[MAP_INITIAL_SIZE];
 static u8 *__afl_area_ptr_dummy = __afl_area_initial;
 static u8 *__afl_area_ptr_backup = __afl_area_initial;
 
-/* How many bytes __afl_area_ptr_dummy actually holds. Coverage writes land in
-   the dummy whenever no shared map is attached - a standalone run,
-   AFL_LLVM_ONLY_FSRV, and everything that executes after __AFL_LOOP() ends -
-   so it has to be at least __afl_map_size, which with
-   AFL_LLVM_IJON_STATE_MAX is cov_size * (state_max + 1) plus the IJON areas
-   and not just the coverage region. */
+/* Size of __afl_area_ptr_dummy, must not be smaller than __afl_map_size. */
 static u32 __afl_dummy_map_size = MAP_INITIAL_SIZE;
 
 /* The coverage callbacks write through __afl_area_ptr, also in a libc function
@@ -326,11 +328,12 @@ u64 *__afl_ijon_bits = __afl_ijon_initial;  // Initial buffer, will point to
                                             // shared memory at MAP_SIZE offset
 u32 __afl_ijon_map_size = MAP_SIZE_IJON_ENTRIES;
 
-/* AFL_LLVM_IJON_STATE_MAX: emitted into the binary by the instrumentation pass,
-   so the forkserver can size the shared map before any environment is read.
-   Weak, so a binary built without it links unchanged and reads 0. */
+/* AFL_LLVM_IJON_STATE_MAX, set by the PCGUARD pass. macOS can not link an
+   undefined weak reference, hence the dlsym() there. */
+#ifndef __APPLE__
 __attribute__((weak)) extern const u32 __afl_ijon_state_max_decl;
-u32                                    __afl_ijon_state_max = 0;
+#endif
+u32 __afl_ijon_state_max = 0;
 
 static void __afl_ijon_state_max_init(void) {
 
@@ -339,17 +342,44 @@ static void __afl_ijon_state_max_init(void) {
   if (likely(done)) { return; }
   done = 1;
 
-  if (&__afl_ijon_state_max_decl) {
+#ifdef __APPLE__
+  const u32 *decl =
+      (const u32 *)dlsym(RTLD_DEFAULT, "__afl_ijon_state_max_decl");
+#else
+  const u32 *decl = &__afl_ijon_state_max_decl;
+#endif
 
-    __afl_ijon_state_max = __afl_ijon_state_max_decl;
-
-  }
+  if (decl) { __afl_ijon_state_max = *decl; }
 
 }
 
-/* Make the dummy map cover every index the instrumentation can produce.
-   Called after each place that settles __afl_map_size, and before the bug map
-   is bound, because a grow moves the region the bug map lives in. */
+static size_t __afl_fixed_map_len;
+
+static void __afl_release_fixed_map(void) {
+
+  if (!__afl_fixed_map_len) { return; }
+
+  munmap((void *)__afl_map_addr, __afl_fixed_map_len);
+  __afl_fixed_map_len = 0;
+
+}
+
+static u8 *__afl_reserve_fixed_map(size_t len) {
+
+  __afl_release_fixed_map();
+
+  u8 *map = (u8 *)mmap((void *)__afl_map_addr, len, PROT_READ | PROT_WRITE,
+                       MAP_FIXED_NOREPLACE | MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+  if (map == MAP_FAILED) { return NULL; }
+
+  __afl_fixed_map_len = len;
+  return map;
+
+}
+
+/* Grow the dummy map to __afl_map_size. The map can move, so call this before
+   __afl_bug_bind_map(). */
 
 static void __afl_grow_dummy_map(void) {
 
@@ -378,12 +408,9 @@ static void __afl_grow_dummy_map(void) {
 
 }
 
-/* Whether the map the instrumentation writes to holds one coverage region per
-   declared state. It does not while __afl_map_shm() has yet to run (a target
-   constructor can call IJON_STATE() first), nor under AFL_NO_IJON or
-   AFL_DISABLE_LLVM_INSTRUMENTATION, which leave the map unexpanded. Until it
-   does, the state has to stay in region 0: the instrumentation indexes
-   state * __afl_cov_map_size + edge with no way to find out. */
+/* Is the map large enough for all states of AFL_LLVM_IJON_STATE_MAX? It is not
+   before __afl_map_shm(), with AFL_NO_IJON and with
+   AFL_DISABLE_LLVM_INSTRUMENTATION. The state must stay 0 then. */
 
 static u8 __afl_ijon_state_regions_ready(void) {
 
@@ -577,7 +604,7 @@ __thread u32 __afl_ijon_state_log = 0;
 #endif
 
 #ifdef AFL_TARGET_WATCHDOG
-/* Target-side watchdog (-J w), armed only when AFL_WATCHDOG_MS is set. */
+/* Watchdog in the target (-Jw), AFL_WATCHDOG_MS */
 static u32 __afl_watchdog_ms = 0;
 static u8  __afl_watchdog_ready = 0;
 #endif
@@ -698,12 +725,9 @@ static inline u8 __afl_vp_target_supports_runtime(void) {
 
 }
 
-/* Target-side watchdog. Its only job is to turn a target that hangs where the
-   fuzzer's own timeout never fired into a SIGABRT that reproduces standalone
-   under a debugger. AFL_WATCHDOG_MS is deliberately above the fuzzer timeout,
-   so ordinary hangs keep their usual hangs/ handling. Compiled out unless
-   AFL_TARGET_WATCHDOG is defined, so the arm and disarm calls cost nothing
-   on the persistent-mode hot path. */
+/* Watchdog in the target: abort() when an execution takes longer than
+   AFL_WATCHDOG_MS. This is higher than the afl-fuzz timeout, so normal hangs
+   still end up in hangs/. */
 
 #ifdef AFL_TARGET_WATCHDOG
 
@@ -1334,8 +1358,7 @@ static void __afl_map_shm(void) {
       __afl_ijon_state_max_init();
       if (__afl_ijon_state_max) {
 
-        /* One dedicated copy of the coverage map per declared state. Region 0
-           is the plain build's map, so it stays directly comparable. */
+        // one copy of the coverage map per state
         __afl_map_size = __afl_cov_map_size * (__afl_ijon_state_max + 1);
 
       }
@@ -1477,10 +1500,7 @@ static void __afl_map_shm(void) {
 
     }
 
-    /* Neither AFL_MAP_SIZE nor MAP_INITIAL_SIZE may undercut the IJON
-       expansion worked out above: the instrumentation indexes the whole
-       expanded map, so shrinking it back here would make every write past
-       the coverage region land outside the buffer. */
+    // never go below the size needed for the IJON areas
     if (expanded > __afl_map_size) { __afl_map_size = expanded; }
 
     if (__afl_debug) {
@@ -1590,7 +1610,7 @@ static void __afl_map_shm(void) {
 
       if (__afl_map_addr) {
 
-        munmap((void *)__afl_map_addr, __afl_final_loc);
+        __afl_release_fixed_map();
 
       } else {
 
@@ -1738,15 +1758,14 @@ static void __afl_map_shm(void) {
 
     __afl_area_ptr[0] = 1;
 
-  } else if ((!__afl_area_ptr || __afl_area_ptr == __afl_area_initial) &&
+  } else if (__afl_map_addr &&
 
-             __afl_map_addr) {
+             (!__afl_area_ptr || __afl_area_ptr == __afl_area_initial ||
+              (__afl_fixed_map_len && __afl_map_size > __afl_fixed_map_len))) {
 
-    u8 *map = (u8 *)mmap(
-        (void *)__afl_map_addr, __afl_map_size, PROT_READ | PROT_WRITE,
-        MAP_FIXED_NOREPLACE | MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    u8 *map = __afl_reserve_fixed_map(__afl_map_size);
 
-    if (map == MAP_FAILED) {
+    if (!map) {
 
       fprintf(stderr, "can not acquire mmap for address %p\n",
               (void *)__afl_map_addr);
@@ -2075,7 +2094,7 @@ static void __afl_unmap_shm(void) {
 
   } else if ((!old_ptr || old_ptr == __afl_area_initial) && __afl_map_addr) {
 
-    munmap((void *)__afl_map_addr, __afl_map_size);
+    __afl_release_fixed_map();
 
   }
 
@@ -2223,7 +2242,7 @@ static void __afl_start_forkserver(void) {
     __afl_ijon_state_max_init();
     if (__afl_ijon_state_max) {
 
-      /* one dedicated copy of the coverage map per declared state */
+      // one copy of the coverage map per state
       __afl_map_size = __afl_cov_map_size * (__afl_ijon_state_max + 1);
 
     }
@@ -2625,6 +2644,8 @@ static void __afl_start_forkserver(void) {
 /* A simplified persistent mode handler, used as explained in
  * README.llvm.md. */
 
+void afl_autostate_reset(void);
+
 int __afl_persistent_loop(unsigned int max_cnt) {
 
   static u8  first_pass = 1;
@@ -2665,6 +2686,8 @@ int __afl_persistent_loop(unsigned int max_cnt) {
 
     __afl_area_ptr[0] = 1;
     __afl_prev_loc = 0;
+    __afl_ijon_state = 0;
+    afl_autostate_reset();
     __afl_alloc_persistent_reset(0);
 
     first_pass = 0;
@@ -2791,6 +2814,7 @@ int __afl_persistent_loop(unsigned int max_cnt) {
 
     __afl_area_ptr[0] = 1;
     if (unlikely(__afl_ijon_state)) { __afl_ijon_state = 0; }
+    afl_autostate_reset();
     if (unlikely(__afl_selective_coverage_temp)) {
 
       __afl_selective_coverage_temp = 0;
@@ -2934,19 +2958,22 @@ __attribute__((constructor(1))) void __afl_auto_second(void) {
     __afl_first_final_loc = __afl_final_loc + 1;
 
     if (__afl_map_addr)
-      ptr = (u8 *)mmap((void *)__afl_map_addr, __afl_first_final_loc,
-                       PROT_READ | PROT_WRITE,
-                       MAP_FIXED_NOREPLACE | MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+      ptr = __afl_reserve_fixed_map(__afl_first_final_loc);
     else
       ptr = (u8 *)malloc(__afl_first_final_loc);
 
-    if (ptr && (ssize_t)ptr != -1) {
+    if (ptr) {
 
       u8 *old_area = __afl_area_ptr;
       __afl_area_ptr = ptr;
-      __afl_area_ptr_dummy = __afl_area_ptr;
       __afl_area_ptr_backup = __afl_area_ptr;
-      __afl_dummy_map_size = __afl_first_final_loc;
+
+      if (!__afl_map_addr) {
+
+        __afl_area_ptr_dummy = __afl_area_ptr;
+        __afl_dummy_map_size = __afl_first_final_loc;
+
+      }
 
       if (old_area && old_area != __afl_area_initial) free(old_area);
 
@@ -3675,8 +3702,9 @@ void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
     u32 needed = __afl_final_loc + 1;
     if (__afl_ijon_enabled) {
 
-      needed =
-          (((needed + 63) >> 6) << 6) + MAP_SIZE_IJON_MAP + MAP_SIZE_IJON_BYTES;
+      __afl_ijon_state_max_init();
+      needed = (((needed + 63) >> 6) << 6) * (__afl_ijon_state_max + 1) +
+               MAP_SIZE_IJON_MAP + MAP_SIZE_IJON_BYTES;
 
     }
 
@@ -3694,6 +3722,7 @@ void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
       }
 
       __afl_unmap_shm();
+      __afl_ijon_map_increased = 0;
       __afl_map_shm();
 
     }
@@ -3715,7 +3744,7 @@ void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
       __afl_ijon_state_max_init();
       if (__afl_ijon_state_max) {
 
-        /* one dedicated copy of the coverage map per declared state */
+        // one copy of the coverage map per state
         __afl_map_size = __afl_cov_map_size * (__afl_ijon_state_max + 1);
 
       }
@@ -4920,7 +4949,9 @@ static int area_is_valid(void *ptr, size_t len) {
   int saved_errno = errno;
 #ifdef __HAIKU__
   long r = _kern_write(__afl_dummy_fd[1], -1, ptr, len);
-#elif defined(__OpenBSD__)
+#elif defined(__OpenBSD__) || defined(__QNXNTO__)
+  /* no syscall(2) on these systems: write(2) still faults with EFAULT on
+     an unreadable buffer instead of crashing */
   long r = write(__afl_dummy_fd[1], ptr, len);
 #elif defined(AFL_PROBE_PIPE)
   /* A pipe write fails as a whole if any byte faults, so probe up to the page
@@ -6245,12 +6276,9 @@ void ijon_min_variadic(uint32_t addr, ...) {
 
 }
 
-/* Automatic state context, AFL_LLVM_AUTOSTATE.
-
-   The compiler pass gives every state-like variable it found a slot and calls
-   here on each store. The situation is the current tuple of those slots, kept
-   as an XOR of per-slot hashes so an update is O(1) and the result depends on
-   the values held, not on the order they were written in. */
+/* AFL_LLVM_AUTOSTATE: the pass assigns a slot to every state variable and calls
+   afl_autostate_set() after each store to it. The state is the XOR of the
+   hashes of all slots, so the order of the stores does not matter. */
 
 #define AFL_AUTOSTATE_SLOTS 256U
 
@@ -6283,9 +6311,6 @@ void afl_autostate_set(uint32_t slot, uint32_t val) {
       __afl_autostate_mix(slot, old) ^ __afl_autostate_mix(slot, val);
   ++__afl_autostate_updates;
 
-  /* With AFL_LLVM_IJON_STATE_MAX the state is a region index, so the digest
-     has to be folded into the declared range - the instrumentation multiplies
-     it by the coverage map size. */
   __afl_ijon_state_max_init();
 
   if (__afl_ijon_state_max) {
@@ -6303,6 +6328,9 @@ void afl_autostate_set(uint32_t slot, uint32_t val) {
 
 void afl_autostate_reset(void) {
 
+  if (likely(!__afl_autostate_updates)) { return; }
+
+  __afl_autostate_updates = 0;
   memset(__afl_autostate_slot, 0, sizeof(__afl_autostate_slot));
   __afl_autostate_digest = 0;
 
@@ -6312,26 +6340,18 @@ void afl_autostate_reset(void) {
 
 void ijon_xor_state(uint32_t val) {
 
-  /* A target constructor can reach this before __afl_map_shm() has read the
-     declared maximum. Without it the XOR branch below would hand the
-     instrumentation a state far past the declared range. */
+  // a constructor of the target can call this before __afl_map_shm()
   __afl_ijon_state_max_init();
 
   if (__afl_ijon_state_max) {
 
     if (unlikely(!__afl_ijon_state_regions_ready())) { return; }
 
-    /* Declared-state mode: the argument IS the state, not something to XOR in.
-       Out of range is fatal on purpose - a modulo here would silently
-       reintroduce exactly the aliasing this mode exists to remove, which is how
-       the 16-bit truncation went unnoticed for so long. */
+    // the value is the state itself here, it is not XORed in
     if (val > __afl_ijon_state_max) {
 
       fprintf(stderr,
-              "[-] IJON_STATE(%u) exceeds AFL_LLVM_IJON_STATE_MAX=%u.\n"
-              "    A state id must be a protocol position (pre-auth, keys "
-              "exchanged, authenticated,\n    ...), never a configuration, a "
-              "resource count or a slot bitmask.\n",
+              "[-] IJON_STATE(%u) is larger than AFL_LLVM_IJON_STATE_MAX=%u.\n",
               val, __afl_ijon_state_max);
       abort();
 

@@ -1,10 +1,6 @@
 /*
-   End-to-end target for state fuzzing mode (afl-fuzz -J).
-
-   A small protocol that only makes sense as a sequence: nothing works before
-   HELLO, nothing works before AUTH, and the bug is reachable only from READY
-   after a particular order of operations. Compare with a picture viewer, which
-   forgets everything after each file.
+   Test target for state fuzzing mode (afl-fuzz -J), a small protocol with a
+   bug that needs several commands in the right order.
 
    States:
 
@@ -12,11 +8,8 @@
                                 --AUTH(bad)---> ERROR --HELLO------> HELLO_DONE
                                                 READY --BYE--------> DONE
 
-   Build for fuzzing:
+   Build:
      AFL_LLVM_IJON=1 afl-clang-fast -o test-state-machine test-state-machine.c
-
-   Build without AFL (the annotations compile out):
-     cc -O0 -o test-state-machine test-state-machine.c
  */
 
 #include <stdio.h>
@@ -55,8 +48,7 @@ __AFL_FUZZ_INIT();
 #define SLOTS 4
 #define SLOT_CAP 32
 
-/* The command stream starts here. Everything before is a fixed preamble, so
-   the interesting bytes are a small part of a large input. */
+// the commands start at this offset
 #define PREAMBLE 64
 
 static unsigned long long ops_total;
@@ -91,7 +83,7 @@ static void session_free(struct session *s) {
 
 }
 
-/* Returns 0 to keep going, 1 when the session is over. */
+// returns 1 if the session is over
 static int step(struct session *s, uint8_t cmd, uint8_t arg, const uint8_t *pay,
                 size_t pay_len) {
 
@@ -105,8 +97,6 @@ static int step(struct session *s, uint8_t cmd, uint8_t arg, const uint8_t *pay,
 
     case CMD_AUTH:
       if (s->state != ST_HELLO) { break; }
-      /* The wall: one specific byte gets you in. Everything past this point
-         is unreachable by byte mutation alone until it is solved. */
       if (arg == 0xa7) {
 
         s->state = ST_READY;
@@ -140,9 +130,7 @@ static int step(struct session *s, uint8_t cmd, uint8_t arg, const uint8_t *pay,
       int slot = arg % SLOTS;
       if (!s->slot[slot]) { break; }
 
-      /* The bug. Reachable only from READY, only after the session has been
-         reset at least twice and written to at least three times, i.e. only
-         from a genuine sequence - a single mutated buffer cannot get here. */
+      // the bug: heap overread after 2 resets and 3 writes
       size_t n = s->slot_len[slot];
       if (s->resets >= 2 && s->writes >= 3) { n = s->slot_len[slot] + 8; }
 
@@ -184,8 +172,6 @@ static int step(struct session *s, uint8_t cmd, uint8_t arg, const uint8_t *pay,
 
   }
 
-  /* Two steps of protocol history, which is what the fuzzer keys its state
-     map on. */
   s->state_log = (s->state_log << 4) + (unsigned)s->state;
   IJON_STATE(s->state_log);
 
@@ -240,7 +226,7 @@ static void write_ops_counter(void) {
 
   if (!path) { return; }
 
-  FILE *f = fopen(path, "w");
+  FILE *f = fopen(path, "a");
   if (!f) { return; }
   fprintf(f, "%llu\n", ops_total);
   fclose(f);

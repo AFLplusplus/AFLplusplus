@@ -1,6 +1,4 @@
-/* Correct counterpart for the round-trip oracle: save and load are exact
-   inverses, and the loader refuses the type values the saver never emits.
-   Exits 0. */
+/* save() and load() match, and invalid types are not accepted. */
 
 #include <stdio.h>
 #include <string.h>
@@ -61,3 +59,4 @@ int main(void) {
   return 0;
 
 }
+

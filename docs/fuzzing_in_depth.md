@@ -798,12 +798,9 @@ from the `fastresume.bin` file, which afl-fuzz writes only on a clean shutdown
 (so it needs AFL++ >= 4.22a and no `AFL_NO_FASTRESUME`; otherwise the cause is
 reported as `unknown` and does count).
 
-If you script your launches, do not treat the existence of `fuzzer_stats` as
-proof that an instance is alive. On resume afl-fuzz rewrites it with the
-previous run's values before it does anything else, so a check of the form
-`[ -f out/$n/fuzzer_stats ]` passes for an instance that aborted seconds
-earlier. Use `afl-whatsup` or `afl-health`, which both treat a stale file as
-stale, or compare `last_update` in the file against the current time.
+Note for scripts: `fuzzer_stats` also exists if an instance aborted at startup, as
+afl-fuzz writes it with the old values when resuming. To check if an instance is
+running use `afl-whatsup` or `afl-health`, or look at `last_update` in the file.
 
 Another tool to inspect the current state and history of a specific instance is
 afl-plot, which generates an index.html file and graphs that show how the
@@ -813,6 +810,11 @@ e.g., `afl-plot out/default /srv/www/htdocs/plot`.
 ### f) Stopping fuzzing, restarting fuzzing, adding new seeds
 
 To stop an afl-fuzz run, press Control-C.
+
+To stop after ten minutes without a new coverage edge, run
+`AFL_EXIT_ON_NO_NEW_EDGES=600 afl-fuzz -i in -o out -- ./target`.
+Each parallel instance tracks its own coverage, including edges found when
+importing inputs.
 
 To restart an afl-fuzz run, just reuse the same command line but replace the `-i
 directory` with `-i -` or set `AFL_AUTORESUME=1`.
@@ -899,7 +901,9 @@ or honggfuzz.
   `GRUB_CMDLINE_LINUX_DEFAULT="ibpb=off ibrs=off kpti=off l1tf=off mds=off
   mitigations=off no_stf_barrier noibpb noibrs nopcid nopti
   nospec_store_bypass_disable nospectre_v1 nospectre_v2 pcid=off pti=off
-  spec_store_bypass_disable=off spectre_v2=off stf_barrier=off"`; then
+  spec_store_bypass_disable=off spectre_v2=off stf_barrier=off
+  init_on_alloc=0 init_on_free=0 randomize_kstack_offset=off
+  split_lock_detect=off"`; then
   `update-grub` and `reboot` (warning: makes the system more insecure) - you can
   also just run `sudo afl-persistent-config`.
 * Linux: Running on an `ext2` filesystem with `noatime` mount option will be a
@@ -932,24 +936,17 @@ conditional with `#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` (a flag also
 shared with libfuzzer and honggfuzz) or `#ifdef __AFL_COMPILER` (this one is
 just for AFL++).
 
-`utils/state_oracles/` ships ready-made versions of several of these - a
-round-trip checker, allocation-failure injection, an uninitialised-memory probe
-built on `MALLOC_PERTURB_`, and an exact-size buffer allocator that puts a guard
-page where a generous buffer would otherwise hide an overflow. Each one comes
-with a deliberately broken example it has to flag, because a detector you have
-never seen fire is not known to work.
+Some helpers for this are in [utils/state_oracles](../utils/state_oracles/README.md):
+save/load/save comparison, failing allocations, detection of uninitialized memory
+in the output, and buffers with a guard page.
 
-### j2) Targets that remember what you sent before
+### k) Fuzzing stateful targets
 
-If your target is a protocol implementation, a database, a filesystem or
-anything else where the current input only makes sense after the previous one,
-read [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md) and try
-`afl-fuzz -Jdm`. It changes how the queue prices long inputs, which is tuned for
-the forgetful case by default, it adds a hit-count high-water channel, and it
-checks the harness and measures execution cost once at startup. It is off
-unless you ask for it.
+If your target is a protocol, a database, a filesystem or similar, try the state
+fuzzing mode with `afl-fuzz -Jdm`. See
+[fuzzing_stateful_targets.md](fuzzing_stateful_targets.md).
 
-### k) Known limitations & areas for improvement
+### l) Known limitations & areas for improvement
 
 Here are some of the most important caveats for AFL++:
 

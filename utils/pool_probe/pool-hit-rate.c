@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
 
     fprintf(stderr,
             "usage: %s <out_dir>/<instance>/queue\n"
-            "reports two bracketing hit rates per pool size\n",
+            "shows the hit rates of a simulated snapshot pool\n",
             argv[0]);
     return 1;
 
@@ -175,10 +175,9 @@ int main(int argc, char **argv) {
   qsort(entries, entry_n, sizeof(entries[0]), hr_cmp);
 
   printf("entries: %zu\n", entry_n);
-  printf("NOTE: both rates are per queue entry, not per execution.\n");
-  printf("      append is a lower bound, prefix an upper bound.\n");
   printf(
-      "      the live pool_hit_rate stat cannot exceed the prefix rate.\n\n");
+      "These are the rates for the queue entries, not for all executions.\n");
+  printf("The real rate is between append and prefix.\n\n");
   printf("%4s %10s %10s %12s\n", "K", "append%", "prefix%", "candidates");
 
   for (ki = 0; ki < sizeof(ks) / sizeof(ks[0]); ++ki) {

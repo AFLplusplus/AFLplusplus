@@ -1,10 +1,5 @@
-/* Deliberately broken example for the uninitialised-memory probe: the buffer
-   is printed without ever being initialised, so the output follows
-   MALLOC_PERTURB_. afl-perturb-check.sh must exit 1 on this.
-
-   The buffer is freed and re-allocated first: glibc only perturbs the bytes
-   it hands back out, and reading a chunk that was never recycled can be all
-   zeroes at every setting, which would hide the defect. */
+/* Prints uninitialized memory. The free() before is needed, otherwise the
+   memory can be all zero. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,3 +30,4 @@ int main(void) {
   return 0;
 
 }
+

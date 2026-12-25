@@ -1,5 +1,4 @@
-/* Correct counterpart for the exact-size buffer: writes exactly as many bytes
-   as were asked for. Exits 0. */
+/* Uses the whole buffer but not more. */
 
 #include <stdio.h>
 #include "../afl-oracles.h"
@@ -39,3 +38,4 @@ int main(void) {
   return 0;
 
 }
+

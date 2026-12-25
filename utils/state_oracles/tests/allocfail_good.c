@@ -1,6 +1,4 @@
-/* Correct counterpart for allocation-failure injection: every allocation is
-   checked, so no value of AFL_ALLOCFAIL_N can turn this into a crash. Exits 0
-   whether or not the injected failure lands on one of its allocations. */
+/* All allocations are checked. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,3 +38,4 @@ int main(void) {
   return 0;
 
 }
+

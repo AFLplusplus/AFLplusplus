@@ -1,40 +1,37 @@
 /*
-   american fuzzy lop++ - part of the AFL++ project
+   american fuzzy lop++ - automatic state detection
    ------------------------------------------------
 
    Copyright 2019-2026 AFLplusplus Project. All rights reserved.
 
    Licensed under the Apache License, Version 2.0 (the "License");
-   you may obtain a copy at https://www.apache.org/licenses/LICENSE-2.0
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at:
+
+     https://www.apache.org/licenses/LICENSE-2.0
 
    SPDX-License-Identifier: Apache-2.0
 
+   AFL_LLVM_AUTOSTATE: find variables that look like the state of a state
+   machine and report their value to the runtime after every store.
+
+   A global or struct field is a state variable if the source file compares it
+   to at least AFL_AUTOSTATE_MIN_CONSTS different constants (switch cases count)
+   and it is not wider than AFL_AUTOSTATE_MAX_WIDTH bits. Only stores in the
+   same source file are reported. The slot is a hash of the variable name, or of
+   the struct name and field index, so it is the same in all source files.
+
  */
-
-/*
-   Automatic state context, AFL_LLVM_AUTOSTATE
-   -------------------------------------------
-
-   Finds the variables a program uses as a state machine and reports their
-   values to the runtime, so the situation the target is in perturbs the edge
-   hash without anybody annotating the source.
-
-   A variable qualifies when the value loaded out of it is compared against at
-   least AFL_AUTOSTATE_MIN_CONSTS distinct integer constants, counting switch
-   cases, and it is narrow enough to be an enum rather than a payload. Slots are
-   addressed by a hash of the variable's name, or of the struct type name plus
-   the field index, so the same field gets the same slot in every translation
-   unit.
-
-*/
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "llvm/Passes/PassBuilder.h"
 #if defined(__has_include) && __has_include("llvm/Plugins/PassPlugin.h")
@@ -88,9 +85,8 @@ class AFLAutoState : public PassInfoMixin<AFLAutoState> {
 
 }  // namespace
 
-/* A stable name for the storage a pointer refers to: a global by its own name,
-   a struct field by its type name and index. Anything else is skipped, because
-   an alloca or a bare pointer cannot be matched up across translation units. */
+/* Get a name for the global or struct field that ptr refers to. Everything else
+   is ignored. */
 
 bool AFLAutoState::keyOf(Value *ptr, Type *accessTy, std::string &key,
                          unsigned &width) {
@@ -98,12 +94,15 @@ bool AFLAutoState::keyOf(Value *ptr, Type *accessTy, std::string &key,
   if (!accessTy || !accessTy->isIntegerTy()) { return false; }
   width = accessTy->getIntegerBitWidth();
 
-  Value *raw = ptr->stripPointerCasts();
+  Value *field = ptr;
 
-  /* A struct field reached through a GEP is named by its type and index, which
-     is the same in every translation unit that includes the header. */
+  while (auto *BC = dyn_cast<BitCastOperator>(field)) {
 
-  if (auto *GEP = dyn_cast<GetElementPtrInst>(raw)) {
+    field = BC->getOperand(0);
+
+  }
+
+  if (auto *GEP = dyn_cast<GetElementPtrInst>(field)) {
 
     Type *ST = GEP->getSourceElementType();
 
@@ -123,10 +122,10 @@ bool AFLAutoState::keyOf(Value *ptr, Type *accessTy, std::string &key,
 
   }
 
-  /* Otherwise fall back to the underlying object plus a byte offset, which is
-     what a bitfield at the base of a global struct looks like once clang has
-     dropped the zero-index GEP. */
+  /* Not a GEP to a struct field, use the global and the byte offset. The first
+     field of a global struct ends up here as well. */
 
+  Value *raw = ptr->stripPointerCasts();
   APInt  off(dl->getIndexTypeSizeInBits(raw->getType()), 0);
   Value *base = raw->stripAndAccumulateConstantOffsets(*dl, off, true);
 
@@ -170,9 +169,8 @@ uint32_t AFLAutoState::slotOf(const std::string &key) {
 
 }
 
-/* Evidence gathering: which constants does the value loaded out of a candidate
-   get compared against. One level of trunc/and/lshr is followed, because a
-   bitfield is loaded wide and then masked. */
+/* Collect the constants that a loaded value is compared to, also through
+   casts, shifts, ORs and PHIs. */
 
 static void walkConsts(Value *root, std::set<uint64_t> &out) {
 
@@ -251,11 +249,25 @@ static void walkConsts(Value *root, std::set<uint64_t> &out) {
 
 }
 
-/* One storage unit can hold several bitfields, and a load of it feeds a
-   separate `and` for each. Keying by (struct, field) alone therefore merges
-   them, and the narrowest mask in the chain is not necessarily this field's -
-   picking it collapsed OpenSSL's 3-bit channel state onto one bit. So a state
-   variable is (struct, field, mask), and each mask is tracked separately. */
+struct BitRange {
+
+  int shift;
+  int top;
+
+};
+
+static uint64_t maskOf(const BitRange &range) {
+
+  int from = std::max(range.shift, 0);
+  if (range.top <= from) { return 0; }
+
+  uint64_t upto = range.top >= 64 ? ~0ULL : (1ULL << range.top) - 1;
+  return upto & (~0ULL << from);
+
+}
+
+/* Several bitfields can share one storage unit, so a state variable is
+   identified by struct, field and mask. */
 
 void AFLAutoState::collect(Function &F) {
 
@@ -294,14 +306,15 @@ void AFLAutoState::collect(Function &F) {
 
       }
 
-      /* Collect the field extractors: every `and` with a constant mask
-         reachable from this load through width and shift operations. */
+      /* Find the bitfields in this load, either by the mask of an AND or by the
+         bits that are left after shifts and truncations. */
 
-      std::set<Value *>                         seen;
+      std::map<Value *, BitRange>               seen;
       std::vector<Value *>                      work;
       std::vector<std::pair<Value *, uint64_t>> fields;
 
-      seen.insert(LD);
+      if (width > 64) { continue; }
+      seen[LD] = {0, (int)width};
       work.push_back(LD);
 
       while (!work.empty()) {
@@ -309,6 +322,10 @@ void AFLAutoState::collect(Function &F) {
         Value *cur = work.back();
         work.pop_back();
         if (seen.size() > 64) { break; }
+
+        const BitRange range = seen[cur];
+        const uint64_t cut = maskOf(range);
+        bool           compared = false;
 
         for (auto *U : cur->users()) {
 
@@ -320,7 +337,10 @@ void AFLAutoState::collect(Function &F) {
 
               if (auto *CI = dyn_cast<ConstantInt>(BO->getOperand(o))) {
 
-                fields.push_back({BO, CI->getZExtValue()});
+                uint64_t mask = CI->getZExtValue();
+                mask = range.shift >= 0 ? mask << range.shift
+                                        : mask >> -range.shift;
+                if (mask & cut) { fields.push_back({BO, mask & cut}); }
 
               }
 
@@ -330,23 +350,63 @@ void AFLAutoState::collect(Function &F) {
 
           }
 
-          bool pass_through = isa<TruncInst>(U) || isa<ZExtInst>(U) ||
-                              isa<SExtInst>(U) || isa<PHINode>(U);
+          if (isa<ICmpInst>(U) || isa<SwitchInst>(U)) {
 
-          if (BO && (BO->getOpcode() == Instruction::LShr ||
-                     BO->getOpcode() == Instruction::AShr ||
-                     BO->getOpcode() == Instruction::Shl)) {
+            compared = true;
+            continue;
 
+          }
+
+          BitRange next = range;
+          bool     pass_through =
+              isa<ZExtInst>(U) || isa<SExtInst>(U) || isa<PHINode>(U);
+
+          if (isa<TruncInst>(U)) {
+
+            next.top = std::min(
+                next.top, next.shift + (int)U->getType()->getIntegerBitWidth());
             pass_through = true;
+
+          }
+
+          if (BO && BO->getOperand(0) == cur && BO->isShift()) {
+
+            auto *CI = dyn_cast<ConstantInt>(BO->getOperand(1));
+            int   bits = (int)BO->getType()->getIntegerBitWidth();
+
+            if (CI && CI->getZExtValue() < (uint64_t)bits) {
+
+              int amount = (int)CI->getZExtValue();
+
+              if (BO->getOpcode() == Instruction::Shl) {
+
+                next.shift -= amount;
+                next.top = std::min(next.top, next.shift + bits);
+
+              } else {
+
+                next.shift += amount;
+
+              }
+
+              pass_through = next.shift > -64 && next.shift < 64;
+
+            }
 
           }
 
           if (pass_through && !seen.count(U)) {
 
-            seen.insert(U);
+            seen[U] = next;
             work.push_back(U);
 
           }
+
+        }
+
+        if (compared && cut && cut != maskOf({0, (int)width})) {
+
+          fields.push_back({cur, cut});
 
         }
 
@@ -354,7 +414,7 @@ void AFLAutoState::collect(Function &F) {
 
       if (fields.empty()) {
 
-        /* Not a bitfield: the whole unit is the value. */
+        // not a bitfield
         if (width > max_width) { continue; }
         std::string key = base + ":m0";
         widths[key] = width;
@@ -390,9 +450,12 @@ void AFLAutoState::collect(Function &F) {
 PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
   (void)MAM;
-  setvbuf(stdout, NULL, _IONBF, 0);
 
-  if (getenv("AFL_QUIET")) { be_quiet = 1; }
+  if ((!isatty(2) && !getenv("AFL_DEBUG")) || getenv("AFL_QUIET")) {
+
+    be_quiet = 1;
+
+  }
 
   if (char *e = getenv("AFL_AUTOSTATE_MIN_CONSTS")) {
 
@@ -415,12 +478,8 @@ PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
   }
 
-  /* Scope that applies to state detection only, independent of
-     AFL_LLVM_ALLOWLIST, which also scopes coverage. A comma-separated list of
-     substrings matched against the module's source path. Needed because
-     "compared against three constants" is not specific enough in a crypto
-     library: unscoped, hash and bignum contexts were picked up and stability
-     fell to 29.97% against 99.81%. */
+  /* Comma separated list of substrings, only source files whose path contains
+     one of them are looked at. */
 
   if (char *scope = getenv("AFL_AUTOSTATE_SCOPE")) {
 
@@ -468,12 +527,8 @@ PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
   std::set<std::string> chosen;
 
-  /* Compared against constants is not enough on its own: a hash context field
-     is compared against constants too, and it is written on every update with a
-     computed value. A state machine assigns named constants, so require that
-     the stores are constant as well. Without this the situation changes
-     mid-execution in ways that do not reproduce - measured at 29.97% stability
-     against 99.81% on the same target. */
+  /* AFL_AUTOSTATE_MIN_STORES weeds out counters, hash contexts etc. where the
+     stored values are computed and not constants. */
 
   for (auto &kv : consts) {
 
@@ -495,7 +550,7 @@ PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
     if (!be_quiet && getenv("AFL_DEBUG")) {
 
-      printf("autostate: no state variables found in this module\n");
+      fprintf(stderr, "autostate: no state variables found in this module\n");
 
     }
 
@@ -543,11 +598,8 @@ PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
       IRBuilder<> IRB(SI->getNextNode());
 
-      /* One call per field held in this storage unit. A bitfield store writes
-         the whole unit, so the field has to be masked back out or the reported
-         situation carries every other bit packed beside it - unmasked,
-         OpenSSL's 3-bit channel state arrived as a 64-bit word and stability
-         fell to 1.39%. */
+      /* A bitfield store writes the whole storage unit, so extract the value of
+         each field. */
 
       for (auto &key : by_base[base]) {
 
@@ -556,7 +608,13 @@ PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
         if (masks[key]) {
 
-          V = IRB.CreateAnd(V, ConstantInt::get(VT, masks[key]));
+          unsigned bits = VT->getIntegerBitWidth();
+          uint64_t mask = masks[key];
+          if (bits < 64) { mask &= (1ULL << bits) - 1; }
+          if (!mask) { continue; }
+
+          V = IRB.CreateAnd(V, ConstantInt::get(VT, mask));
+          V = IRB.CreateLShr(V, ConstantInt::get(VT, __builtin_ctzll(mask)));
 
         }
 
@@ -573,17 +631,17 @@ PreservedAnalyses AFLAutoState::run(Module &M, ModuleAnalysisManager &MAM) {
 
   if (!be_quiet || getenv("AFL_AUTOSTATE_VERBOSE")) {
 
-    printf("autostate: %u state variables, %u stores instrumented\n",
-           (unsigned)chosen.size(), stores);
+    fprintf(stderr, "autostate: %u state variables, %u stores instrumented\n",
+            (unsigned)chosen.size(), stores);
 
     if (getenv("AFL_DEBUG") || getenv("AFL_AUTOSTATE_VERBOSE")) {
 
       for (auto &k : chosen) {
 
-        printf("    %-52s %u consts, %u stored, mask %#llx, slot %u\n",
-               k.c_str(), (unsigned)consts[k].size(),
-               (unsigned)stored[k].size(),
-               (unsigned long long)(masks.count(k) ? masks[k] : 0), slotOf(k));
+        fprintf(stderr, "    %-52s %u consts, %u stored, mask %#llx, slot %u\n",
+                k.c_str(), (unsigned)consts[k].size(),
+                (unsigned)stored[bases[k]].size(),
+                (unsigned long long)(masks.count(k) ? masks[k] : 0), slotOf(k));
 
       }
 
@@ -600,10 +658,7 @@ llvmGetPassPluginInfo() {
 
   return {LLVM_PLUGIN_API_VERSION, "AFLAutoState", "v0.1", [](PassBuilder &PB) {
 
-            /* Pipeline start, not optimizer last: clang canonicalises struct
-               field accesses into byte offsets on i8 early in the optimiser,
-               which erases the type a stable slot name needs. */
-
+            // the optimizer removes the struct types from GEPs, so run first
             PB.registerPipelineStartEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel OL) {
 

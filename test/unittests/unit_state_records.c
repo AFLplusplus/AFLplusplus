@@ -1,8 +1,4 @@
-/* Tests for the state_records wire format: the encode/decode round trip and
-   the two properties the format exists for, namely that an input has no
-   header a mutation can destroy and that the per-record length is never the
-   only separator, so a record list resynchronises after a byte is inserted
-   or deleted. */
+// Tests for the record format of the state_records custom mutator
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,8 +73,7 @@ static void test_round_trip(void **state) {
 
 }
 
-/* A payload may contain the sync marker: on the happy path the validated
-   length hint carries the decoder past it. */
+// a marker inside of a payload is skipped if the length is correct
 
 static void test_round_trip_marker_in_payload(void **state) {
 
@@ -102,8 +97,7 @@ static void test_round_trip_marker_in_payload(void **state) {
 
 }
 
-/* No header, no leading length, no item count: a byte glued to the front of
-   the input shifts every record but destroys none of them. */
+// a byte inserted at the start does not break any record
 
 static void test_insert_at_offset_zero(void **state) {
 
@@ -130,9 +124,7 @@ static void test_insert_at_offset_zero(void **state) {
 
 }
 
-/* A byte inserted inside the first record invalidates its length hint. The
-   decoder discards the hint, rescans to the next marker, and every later
-   record comes back untouched. */
+// a byte inserted into the first record only breaks that record
 
 static void test_insert_mid_input_resyncs(void **state) {
 
@@ -191,8 +183,7 @@ static void test_delete_mid_input_resyncs(void **state) {
 
 }
 
-/* Bytes before the first marker are skipped rather than treated as a
-   header. */
+// bytes before the first marker are skipped
 
 static void test_leading_garbage_skipped(void **state) {
 
@@ -219,8 +210,7 @@ static void test_leading_garbage_skipped(void **state) {
 
 }
 
-/* The encoder emits whole records only, so a capacity that cuts through a
-   record drops it instead of truncating it. */
+// records that do not fit completely are dropped
 
 static void test_encode_stops_at_record_boundary(void **state) {
 
@@ -241,8 +231,7 @@ static void test_encode_stops_at_record_boundary(void **state) {
 
 }
 
-/* Every byte string has to decode to some record list without reading out of
-   bounds and without exceeding max_recs. */
+// random data must not be read out of bounds or exceed max_recs
 
 static void test_random_buffers_stay_in_bounds(void **state) {
 
@@ -267,8 +256,7 @@ static void test_random_buffers_stay_in_bounds(void **state) {
 
       rng = rng * 1103515245U + 12345U;
 
-      /* one byte in eight is a marker byte, so that markers and truncated
-         markers actually occur */
+      // every 8th byte is a marker byte
       if (((rng >> 16) & 7) == 0) {
 
         buf[i] = ((rng >> 20) & 1) ? STATE_REC_MARK0 : STATE_REC_MARK1;
@@ -292,7 +280,7 @@ static void test_random_buffers_stay_in_bounds(void **state) {
 
     }
 
-    /* counting without an output array must agree */
+    // without an output array it only counts
     assert_int_equal(state_rec_decode(buf, len, NULL, TEST_MAX_RECS), n);
 
     free(buf);

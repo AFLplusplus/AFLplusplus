@@ -114,11 +114,7 @@ static const char *skip_nozero;
 static const char *use_threadsafe_counters;
 static const char *ijon_enabled;
 static bool        autostate_enabled = false;
-/* AFL_LLVM_IJON_STATE_MAX=N: give each declared protocol state its own copy of
-   the coverage map instead of XOR-folding the state into the edge index. The
-   map becomes cov_size * (N+1); region 0 is the plain build's map exactly.
-   State ids must be real protocol progress, never configuration or slot
-   identity - see docs/fuzzing_stateful_targets.md. */
+// AFL_LLVM_IJON_STATE_MAX, one copy of the coverage map for each state 0..N
 static int ijon_state_max = 0;
 
 namespace {
@@ -182,6 +178,7 @@ class ModuleSanitizerCoverageAFL
                                 ArrayRef<BasicBlock *> AllBlocks);
   void   updateCoverageForSelect(IRBuilder<> &IRB, Value *result, Value *MapPtr,
                                  uint32_t &vector_cnt);
+  Value *applyIJONState(IRBuilder<> &IRB, Value *CoverageIndex);
   void   setNoInstrumentMetadata(Value *V);
   void   insertAbortAtFunctionEntry(Function &F);
   void   collectNoAbortFunctions(Module &M);
@@ -423,9 +420,8 @@ void ModuleSanitizerCoverageAFL::setupEnvironmentVariables() {
     if (ijon_state_max > 255) {
 
       FATAL(
-          "AFL_LLVM_IJON_STATE_MAX=%d is too large. The map becomes "
-          "cov_size*(N+1);\n    a state id must be a protocol position, not a "
-          "configuration or a slot mask,\n    so this should be well under 32.",
+          "AFL_LLVM_IJON_STATE_MAX=%d is too large, the maximum is 255. Every "
+          "state adds another copy of the coverage map.",
           ijon_state_max);
 
     }
@@ -553,6 +549,31 @@ Value *ModuleSanitizerCoverageAFL::createGuardPointer(IRBuilder<> &IRB,
       IRB.CreateAdd(IRB.CreatePointerCast(FunctionGuardArray, IntptrTy),
                     ConstantInt::get(IntptrTy, index * 4)),
       Int32PtrTy);
+
+}
+
+Value *ModuleSanitizerCoverageAFL::applyIJONState(IRBuilder<> &IRB,
+                                                  Value       *CoverageIndex) {
+
+  LoadInst *State = IRB.CreateLoad(Int32Ty, AFLIJONState);
+  setNoSanitizeMetadata(State);
+  LoadInst *CovMapSize = IRB.CreateLoad(Int32Ty, AFLCovMapSize);
+  setNoSanitizeMetadata(CovMapSize);
+
+  if (ijon_state_max > 0) {
+
+    // state * map size + edge, umin so that we never write behind the map
+    Value *Region = IRB.CreateBinaryIntrinsic(
+        Intrinsic::umin, State, ConstantInt::get(Int32Ty, ijon_state_max));
+    setNoInstrumentMetadata(Region);
+    return IRB.CreateAdd(IRB.CreateMul(Region, CovMapSize), CoverageIndex);
+
+  }
+
+  // Apply IJON formula: state XOR coverage_index
+  Value *XorResult = IRB.CreateXor(State, CoverageIndex);
+  // Ensure result stays within map bounds to prevent buffer overruns
+  return IRB.CreateURem(XorResult, CovMapSize);
 
 }
 
@@ -920,32 +941,7 @@ void ModuleSanitizerCoverageAFL::emitPathCoverage(Function &F) {
        InjectCoverageAtBlock). */
     if (ijon_enabled && AFLIJONState) {
 
-      LoadInst *IJONStateVal = IRB.CreateLoad(Int32, AFLIJONState);
-      setNoSanitizeMetadata(IJONStateVal);
-      LoadInst *CovMapSize = IRB.CreateLoad(Int32, AFLCovMapSize);
-      setNoSanitizeMetadata(CovMapSize);
-
-      if (ijon_state_max > 0) {
-
-        /* One dedicated map region per state: idx = state*cov_size + edge.
-           A perfect 2-D index, so a state-relabelled edge can never collide
-           with a real one, and region 0 is byte-identical to a plain build.
-           The state is capped at the declared maximum because the map holds
-           exactly that many regions - a larger one would index past it. */
-        Value *State = IRB.CreateBinaryIntrinsic(
-            Intrinsic::umin, IJONStateVal,
-            ConstantInt::get(IJONStateVal->getType(),
-                             (uint64_t)ijon_state_max));
-        setNoInstrumentMetadata(State);
-        Value *Base = IRB.CreateMul(State, CovMapSize);
-        CoverageIndex = IRB.CreateAdd(Base, CoverageIndex);
-
-      } else {
-
-        Value *XorResult = IRB.CreateXor(IJONStateVal, CoverageIndex);
-        CoverageIndex = IRB.CreateURem(XorResult, CovMapSize);
-
-      }
+      CoverageIndex = applyIJONState(IRB, CoverageIndex);
 
     }
 
@@ -1040,32 +1036,7 @@ void ModuleSanitizerCoverageAFL::updateCoverageForSelect(IRBuilder<> &IRB,
     // Apply IJON state-aware coverage if enabled
     if (ijon_enabled && AFLIJONState) {
 
-      LoadInst *IJONStateVal = IRB.CreateLoad(Int32Ty, AFLIJONState);
-      setNoSanitizeMetadata(IJONStateVal);
-      LoadInst *CovMapSize = IRB.CreateLoad(Int32Ty, AFLCovMapSize);
-      setNoSanitizeMetadata(CovMapSize);
-
-      if (ijon_state_max > 0) {
-
-        /* One dedicated map region per state: idx = state*cov_size + edge.
-           A perfect 2-D index, so a state-relabelled edge can never collide
-           with a real one, and region 0 is byte-identical to a plain build.
-           The state is capped at the declared maximum because the map holds
-           exactly that many regions - a larger one would index past it. */
-        Value *State = IRB.CreateBinaryIntrinsic(
-            Intrinsic::umin, IJONStateVal,
-            ConstantInt::get(IJONStateVal->getType(),
-                             (uint64_t)ijon_state_max));
-        setNoInstrumentMetadata(State);
-        Value *Base = IRB.CreateMul(State, CovMapSize);
-        CoverageIndex = IRB.CreateAdd(Base, CoverageIndex);
-
-      } else {
-
-        Value *XorResult = IRB.CreateXor(IJONStateVal, CoverageIndex);
-        CoverageIndex = IRB.CreateURem(XorResult, CovMapSize);
-
-      }
+      CoverageIndex = applyIJONState(IRB, CoverageIndex);
 
     }
 
@@ -1171,11 +1142,8 @@ bool ModuleSanitizerCoverageAFL::instrumentModule(
 
     std::tie(uses_ijon_functions, uses_ijon_state) = detectIJONUsage(M);
 
-    /* The automatic state pass runs after this one, so its calls cannot be
-       detected here. Asking for it is the declaration that the state value
-       will exist. */
-
-    if (autostate_enabled) {
+    // the state can be set in a different module
+    if (autostate_enabled || ijon_state_max > 0) {
 
       uses_ijon_functions = true;
       uses_ijon_state = true;
@@ -1230,8 +1198,7 @@ bool ModuleSanitizerCoverageAFL::instrumentModule(
   AFLCovMapSize = new GlobalVariable(
       M, Int32Ty, false, GlobalValue::ExternalLinkage, 0, "__afl_cov_map_size");
 
-  /* Baked into the binary, not read from the environment at fuzz time: the
-     forkserver sizes the shared map from it before any env of ours is read. */
+  // the runtime needs this to calculate the map size
   if (ijon_state_max > 0 && !M.getNamedGlobal("__afl_ijon_state_max_decl")) {
 
     new GlobalVariable(
@@ -2377,32 +2344,7 @@ void ModuleSanitizerCoverageAFL::InjectCoverageAtBlock(Function   &F,
     // Apply IJON state-aware coverage if enabled
     if (ijon_enabled && AFLIJONState) {
 
-      LoadInst *IJONStateVal = IRB.CreateLoad(Int32Ty, AFLIJONState);
-      setNoSanitizeMetadata(IJONStateVal);
-      LoadInst *CovMapSize = IRB.CreateLoad(Int32Ty, AFLCovMapSize);
-      setNoSanitizeMetadata(CovMapSize);
-
-      if (ijon_state_max > 0) {
-
-        /* One dedicated map region per state: idx = state*cov_size + edge.
-           A perfect 2-D index, so a state-relabelled edge can never collide
-           with a real one, and region 0 is byte-identical to a plain build.
-           The state is capped at the declared maximum because the map holds
-           exactly that many regions - a larger one would index past it. */
-        Value *State = IRB.CreateBinaryIntrinsic(
-            Intrinsic::umin, IJONStateVal,
-            ConstantInt::get(IJONStateVal->getType(),
-                             (uint64_t)ijon_state_max));
-        setNoInstrumentMetadata(State);
-        Value *Base = IRB.CreateMul(State, CovMapSize);
-        CoverageIndex = IRB.CreateAdd(Base, CoverageIndex);
-
-      } else {
-
-        Value *XorResult = IRB.CreateXor(IJONStateVal, CoverageIndex);
-        CoverageIndex = IRB.CreateURem(XorResult, CovMapSize);
-
-      }
+      CoverageIndex = applyIJONState(IRB, CoverageIndex);
 
     }
 

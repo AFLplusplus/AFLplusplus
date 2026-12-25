@@ -1,7 +1,7 @@
 #!/bin/sh
 #
-# american fuzzy lop++ - oracle self-tests
-# ----------------------------------------
+# american fuzzy lop++ - tests for the bug detection helpers
+# ----------------------------------------------------------
 #
 # Copyright 2019-2026 AFLplusplus Project. All rights reserved.
 #
@@ -13,9 +13,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Asserts that every detector fires on its deliberately broken example and
-# stays quiet on the matching correct one. Run it from utils/state_oracles,
-# or through "make selftest". Exits 0 when all four detectors behave.
+# Checks that the bugs in the bad examples are found and the good ones pass. Run
+# this with "make selftest".
 
 set -u
 
@@ -27,11 +26,7 @@ FAIL=0
 ok() { echo "[+] $1"; }
 no() { echo "[-] $1" >&2; FAIL=1; }
 
-# Two things are spelled differently outside Linux. The preload variable is
-# LD_PRELOAD for ELF and DYLD_INSERT_LIBRARIES for dyld. And a write into a
-# guard page comes back as SIGSEGV (rc 139) on Linux but as SIGBUS on Darwin,
-# where SIGBUS is signal 10 and so rc 138; both mean the guard page did its
-# job, and nothing else does.
+# a write to the guard page is a SIGSEGV on Linux and a SIGBUS on macOS
 
 case `uname -s` in
 
@@ -58,30 +53,27 @@ is_fault() {
 
 }
 
-# --- 1. round-trip oracle: the broken loader must abort ---
+# save/load/save
 
 rc=`./tests/roundtrip_bad >/dev/null 2>&1; echo $?`
-test "$rc" = 134 && ok "round-trip oracle fires on roundtrip_bad (SIGABRT)" \
-                 || no "round-trip oracle did NOT fire on roundtrip_bad (rc=$rc, expected 134)"
+test "$rc" = 134 && ok "save/load/save check finds roundtrip_bad" \
+                 || no "save/load/save check does not find roundtrip_bad (rc=$rc, expected 134)"
 
 rc=`./tests/roundtrip_good >/dev/null 2>&1; echo $?`
-test "$rc" = 0 && ok "round-trip oracle quiet on roundtrip_good" \
-               || no "round-trip oracle fired on roundtrip_good (rc=$rc, expected 0)"
+test "$rc" = 0 && ok "save/load/save check passes roundtrip_good" \
+               || no "save/load/save check fails for roundtrip_good (rc=$rc)"
 
-# --- 2. exact-size buffers: the one-byte overrun must fault ---
+# guard page
 
 rc=`./tests/exactbuf_bad >/dev/null 2>&1; echo $?`
-is_fault "$rc" && ok "guard page fires on exactbuf_bad (rc=$rc)" \
-                || no "guard page did NOT fire on exactbuf_bad (rc=$rc, expected one of $FAULT_RCS)"
+is_fault "$rc" && ok "guard page finds exactbuf_bad (rc=$rc)" \
+                || no "guard page does not find exactbuf_bad (rc=$rc, expected $FAULT_RCS)"
 
 rc=`./tests/exactbuf_good >/dev/null 2>&1; echo $?`
-test "$rc" = 0 && ok "guard page quiet on exactbuf_good" \
-               || no "guard page fired on exactbuf_good (rc=$rc, expected 0)"
+test "$rc" = 0 && ok "guard page passes exactbuf_good" \
+               || no "guard page fails for exactbuf_good (rc=$rc)"
 
-# --- 3. allocation-failure injection ---
-# N is swept because the first allocations of a process belong to libc
-# startup, not to the program. The broken example must die for at least one
-# N; the correct one must survive every N.
+# failing allocations, try several as the first ones are from the libc
 
 hit=0
 n=1
@@ -93,8 +85,8 @@ while [ "$n" -le 20 ]; do
 
 done
 
-test "$hit" = 1 && ok "allocation-failure injection fires on allocfail_bad" \
-                || no "allocation-failure injection did NOT fire on allocfail_bad for any N in 1..20"
+test "$hit" = 1 && ok "failing allocation finds allocfail_bad" \
+                || no "failing allocation does not find allocfail_bad"
 
 bad=0
 n=1
@@ -106,10 +98,10 @@ while [ "$n" -le 20 ]; do
 
 done
 
-test "$bad" = 0 && ok "allocation-failure injection quiet on allocfail_good" \
-                || no "allocfail_good did not survive every N in 1..20"
+test "$bad" = 0 && ok "failing allocation passes allocfail_good" \
+                || no "failing allocation crashes allocfail_good"
 
-# --- 4. uninitialised-memory probe ---
+# uninitialized memory
 
 INPUT=`mktemp "${TMPDIR:-/tmp}/afl-oracle-input.XXXXXX"` || exit 2
 trap 'rm -f "$INPUT"' EXIT INT TERM
@@ -117,18 +109,18 @@ printf 'x' >"$INPUT"
 
 ./afl-perturb-check.sh ./tests/perturb_bad "$INPUT" >/dev/null 2>&1
 rc=$?
-test "$rc" = 1 && ok "perturb probe fires on perturb_bad" \
-               || no "perturb probe did NOT fire on perturb_bad (rc=$rc, expected 1)"
+test "$rc" = 1 && ok "afl-perturb-check.sh finds perturb_bad" \
+               || no "afl-perturb-check.sh does not find perturb_bad (rc=$rc, expected 1)"
 
 ./afl-perturb-check.sh ./tests/perturb_good "$INPUT" >/dev/null 2>&1
 rc=$?
-test "$rc" = 0 && ok "perturb probe quiet on perturb_good" \
-               || no "perturb probe fired on perturb_good (rc=$rc, expected 0)"
+test "$rc" = 0 && ok "afl-perturb-check.sh passes perturb_good" \
+               || no "afl-perturb-check.sh fails for perturb_good (rc=$rc)"
 
 if [ "$FAIL" = 0 ]; then
-  echo "[+] all four detectors were seen to fire and to stay quiet"
+  echo "[+] all tests passed"
 else
-  echo "[-] oracle self-tests FAILED" >&2
+  echo "[-] some tests failed" >&2
 fi
 
 exit $FAIL

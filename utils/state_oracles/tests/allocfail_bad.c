@@ -1,10 +1,4 @@
-/* Deliberately broken example for allocation-failure injection: the return
-   value of malloc() is never checked, so the injected failure turns into a
-   NULL write and the process dies on SIGSEGV (exit 139 under a shell). The
-   write goes through volatile so it is not optimised away.
-
-   Without the interposer this program is well behaved and exits 0, which is
-   the point: the defect only becomes visible when the error path is taken. */
+/* The return value of malloc() is not checked. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,3 +25,4 @@ int main(void) {
   return 0;
 
 }
+

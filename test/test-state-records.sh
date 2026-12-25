@@ -143,20 +143,18 @@ DESCRIBED="$(find "${QUEUE}" -maxdepth 1 -type f -name '*rec_*' 2>/dev/null | wc
 
 if [ "${DESCRIBED}" -gt 0 ]; then
 
-  say "${GREEN}[+] ${DESCRIBED} queue entries were found by a record operator${RESET}"
+  say "${GREEN}[+] ${DESCRIBED} queue entries are from a record operator${RESET}"
 
 else
 
-  say "${GREY}[*] No queue entry came from a record operator in this run${RESET}"
+  say "${GREY}[*] No queue entry is from a record operator${RESET}"
 
 fi
 
-# The payload arena is grown with afl_realloc(), which may move it. A record
-# operator that copies inside the arena must therefore not hold a pointer
-# across the growth. The seed program below leaves the arena eight bytes below
-# its capacity, so the first operator that appends has to reallocate.
+# This input leaves only 8 bytes in the payload arena, so the first operator that
+# appends something has to realloc it.
 
-say "${BLUE}[*] Checking record operators against arena growth under ASAN${RESET}"
+say "${BLUE}[*] Checking the payload arena realloc with ASAN${RESET}"
 
 cat > "${WORKDIR}/arena_driver.c" <<'DRIVER_EOF'
 #include <stdint.h>
@@ -231,19 +229,19 @@ if ${CC:-cc} -fsanitize=address -O1 -g -I "${ROOT_DIR}/include" -I "${SRC_DIR}" 
 
   if [ "${ARENA_FAIL}" -eq 0 ]; then
 
-    say "${GREEN}[+] Record operators survive arena growth over 120 seeds${RESET}"
+    say "${GREEN}[+] No memory errors with 120 seeds${RESET}"
 
   else
 
     grep -m1 "ERROR: AddressSanitizer" "${WORKDIR}/arena.log"
-    fail "${ARENA_FAIL} of 120 seeds hit a memory error during arena growth"
+    fail "Memory errors with ${ARENA_FAIL} of 120 seeds"
 
   fi
 
 else
 
   cat "${WORKDIR}/arena.log"
-  say "${GREY}[*] ASAN build unavailable, skipping the arena growth check${RESET}"
+  say "${GREY}[*] Cannot build with ASAN, skipping${RESET}"
 
 fi
 
@@ -257,7 +255,7 @@ if AFL_NO_UI=1 AFL_SKIP_CPUFREQ=1 AFL_TRY_AFFINITY=1 \
 
   if grep -q "^cost_prefix_pct" "${JB_DIR}/default/fuzzer_stats"; then
 
-    say "${GREEN}[+] -Jb reports cost_prefix_pct with a boundary-aware mutator${RESET}"
+    say "${GREEN}[+] -Jb reports cost_prefix_pct${RESET}"
 
   else
 
@@ -274,9 +272,7 @@ else
 
 fi
 
-# nm -D is the ELF spelling; Mach-O has no dynamic symbol table and nm -D
-# fails there, so fall back to nm -g. The Mach-O name carries a leading
-# underscore, which the unanchored grep below matches either way.
+# nm -D does not work on macOS
 if { nm -D "${MUTATOR}" 2>/dev/null || nm -g "${MUTATOR}" 2>/dev/null; } \
      | grep -q afl_custom_describe_state_ops; then
 

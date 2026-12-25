@@ -457,12 +457,10 @@ void ijon_store_history_unconditional(ijon_min_state *self, int i,
       afl_ijon_history_limit_warned = true;
 
       WARNF(
-          "AFL_IJON_HISTORY_LIMIT=%d is below the %d IJON variables now live. "
-          "The rolling\n    history buffer wraps within one round of "
-          "variables, so a finding of one\n    variable can evict another's. "
-          "Raise the limit or unset it (history off) to\n    keep one slot "
-          "per variable. The maximum-reaching inputs in %s are not\n    "
-          "affected, only the finding_*.dat history.",
+          "AFL_IJON_HISTORY_LIMIT=%d is lower than the number of IJON "
+          "variables (%d), history\n    files of one variable can overwrite "
+          "those of another. The inputs with the\n    maximum values in %s are "
+          "not affected.",
           afl_ijon_history_limit_global, self->num_discovered_vars + 1,
           self->max_dir);
 
@@ -546,11 +544,10 @@ void ijon_admit_bound(afl_state_t *afl) {
   afl->ijon_admit_off = 1;
 
   WARNF(
-      "IJON_SET/IJON_INC switched off for saving: it had created %u%% of the "
-      "queue\n    and %llu of its %llu entries went on to find anything. The "
-      "channel is still\n    recorded in the map and still reported; only "
-      "saving stops. Raise or unset\n    AFL_IJON_ADMIT_PCT to let it keep "
-      "saving. See docs/IJON.md.",
+      "IJON_SET/IJON_INC only inputs reached %u%% of the queue and only %llu "
+      "of "
+      "%llu led\n    to new coverage, not saving any more of them "
+      "(AFL_IJON_ADMIT_PCT).",
       cap, afl->ijon_only_paid, afl->ijon_only_admits);
 
 }

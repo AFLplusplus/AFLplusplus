@@ -49,8 +49,7 @@ typedef struct {
 
 /* SHARED MEMORY LAYOUT
  *
- * One region, three areas, cov being the coverage size the instrumentation
- * ended up with (rounded up to 64):
+ * cov is the size of the coverage map rounded up to 64:
  *
  *   [0, cov)                          coverage bitmap, one byte per edge
  *   [cov, cov + IJON_MAP)             IJON_SET / IJON_INC / IJON_STATE
@@ -59,18 +58,14 @@ typedef struct {
  * Target side (afl-compiler-rt.o.c):
  *   __afl_cov_map_size = cov
  *   __afl_map_size     = cov + MAP_SIZE_IJON_MAP + MAP_SIZE_IJON_BYTES
- *   __afl_set_map_size = cov + MAP_SIZE_IJON_MAP, which is both the start of
- *                        the max slots (__afl_ijon_bits) and how much of the
- *                        region a persistent loop clears
+ *   __afl_set_map_size = cov + MAP_SIZE_IJON_MAP, start of the max slots
+ *                        (__afl_ijon_bits), a persistent loop clears up to here
  *
- * Fuzzer side: the forkserver reports __afl_map_size, and
- * configure_ijon_runtime() takes MAP_SIZE_IJON_BYTES off it, so
- * afl->fsrv.map_size == __afl_set_map_size and ijon_bits lands on the same
- * offset as the target's. The set/inc area stays *inside* the fuzzer's map on
- * purpose: a byte written there has to register as new coverage for the
- * IJON_SET channel to feed anything back. The coverage area alone is therefore
- * afl->fsrv.map_size - MAP_SIZE_IJON_MAP, and total_edges is the whole
- * afl->fsrv.map_size.
+ * Fuzzer side: the forkserver reports __afl_map_size and
+ * configure_ijon_runtime() subtracts MAP_SIZE_IJON_BYTES from it, so
+ * afl->fsrv.map_size == __afl_set_map_size. The set/inc area is part of the
+ * fuzzer's coverage map (and of total_edges), otherwise IJON_SET would have no
+ * effect.
  */
 
 // Dynamic shared memory access structure for all map sizes
@@ -84,7 +79,7 @@ typedef struct {
 /* ijon global state variable*/
 extern int afl_ijon_retire_max;
 
-/* Scheduling turns between two IJON max replays, AFL_IJON_REPLAY_INTERVAL */
+/* AFL_IJON_REPLAY_INTERVAL */
 extern int afl_ijon_replay_interval;
 
 /* Function prototypes */

@@ -1,37 +1,19 @@
 #!/bin/bash
 #
-# Replay a corpus through a coverage build and report source coverage.
-#
-# This exists because the number the fuzzer reports about itself cannot be
-# compared between arms. edges_found counts bytes of a coverage map, and the
-# map depends on the binary: a different build, a different instrumentation
-# pass, or a state hash mixed into the edge index all change what one edge
-# means. Two arms that used different binaries have no common unit at all.
-# Source coverage does: replay both corpora through one build and count the
-# lines and regions of the code under test.
+# Run a queue through a coverage build and show the source code coverage
 #
 # usage: replay_coverage.sh <cov-binary> <source-dir> <out-dir> <corpus-dir>...
 #
 # env:
-#   CHUNK        inputs handed to one invocation (default 50)
-#   REPLAY_TMOUT seconds one invocation may take (default 15)
-#   IGNORE_RE    llvm-cov -ignore-filename-regex, to drop the harness itself
-#                from the count so only the code under test is compared
+#   CHUNK        number of inputs for one execution (default 50)
+#   REPLAY_TMOUT timeout for one execution in seconds (default 15)
+#   IGNORE_RE    llvm-cov -ignore-filename-regex, e.g. for the harness
 #
-# The coverage binary must take input files as argv. Build it with
-# -fprofile-instr-generate -fcoverage-mapping and WITHOUT afl-clang-fast, so
-# main() takes the argv path rather than the persistent loop.
+# The coverage binary must accept input files as arguments. Compile it with
+# -fprofile-instr-generate -fcoverage-mapping and not with afl-clang-fast.
 #
-# Notes on the two traps in here, both of which have cost real time:
-#
-#   * One input that kills the process discards the profile of every input in
-#     the same invocation. A crashing corpus therefore silently reports the
-#     coverage of whatever ran last. So a chunk that dies is bisected and the
-#     offender is quarantined and printed - a shrunk corpus must never be able
-#     to pass for a clean measurement.
-#   * A corpus reliably contains inputs that do not terminate under coverage
-#     instrumentation, which has no forkserver and no timeout of its own. Every
-#     invocation is wrapped in `timeout`.
+# If one input crashes or times out the coverage of all inputs in this execution
+# is lost. So these are searched and skipped.
 
 set -u
 
@@ -57,8 +39,7 @@ command -v "$COV" >/dev/null || { echo "[-] $COV not found" >&2; exit 1; }
 rm -rf "$OUT"
 mkdir -p "$OUT/prof" || exit 1
 
-# %m makes the runtime merge every invocation into one file per binary, so N
-# invocations cost one profile, not N.
+# %m: use one file for all executions
 export LLVM_PROFILE_FILE="$OUT/prof/%m.profraw"
 
 FILES=()
@@ -90,7 +71,7 @@ bisect() {
 
   if [ "${#f[@]}" -eq 1 ]; then
 
-    echo "    quarantined: ${f[0]}"
+    echo "    skipped: ${f[0]}"
     quarantined=$((quarantined + 1))
     return
 
@@ -158,7 +139,7 @@ with open(out + "/summary.json", "w") as fh:
     json.dump(res, fh, indent=2)
 
 print("[+] lines %d/%d  regions %d/%d  branches %d/%d  functions %d/%d"
-      " (%s inputs, %s quarantined)" % (
+      " (%s inputs, %s skipped)" % (
           res["lines_covered"], res["lines_total"],
           res["regions_covered"], res["regions_total"],
           res["branches_covered"], res["branches_total"],

@@ -1,7 +1,7 @@
 #!/bin/sh
 #
-# american fuzzy lop++ - uninitialised-memory probe
-# -------------------------------------------------
+# american fuzzy lop++ - find uninitialized memory in the output
+# --------------------------------------------------------------
 #
 # Written by Marc Heuse <mh@mh-sec.de>
 #
@@ -15,23 +15,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Runs one target on one input at four different heap-perturbation settings
-# and diffs the outputs. Any difference means the output depends on
-# uninitialised heap.
-#
-# glibc offers MALLOC_PERTURB_, a byte value written into freed and freshly
-# allocated chunks. macOS libmalloc has no equivalent knob; it offers
-# MallocScribble (0x55 into freed memory) and MallocPreScribble (0xaa into
-# fresh allocations), which are on/off rather than a byte, so there the sweep
-# runs over the four on/off combinations instead.
+# Runs the target with different MALLOC_PERTURB_ values (macOS: MallocScribble and
+# MallocPreScribble) and compares the output.
 #
 #   afl-perturb-check.sh ./target input            input on stdin
 #   afl-perturb-check.sh ./target input -f @@      @@ is the input path
 #
 # Exit codes:
-#   0  all four runs produced identical output
-#   1  the output depends on uninitialised heap
-#   2  usage error, or the target could not be run
+#   0  the output is always the same
+#   1  the output depends on uninitialized memory
+#   2  usage error
 
 set -u
 
@@ -45,9 +38,6 @@ case `uname -s` in
     ;;
 
 esac
-
-# Echoes the environment assignments for one point of the sweep. Unquoted at
-# the call site on purpose: the result is a list of assignments for env(1).
 
 perturb_env() {
 
@@ -131,7 +121,7 @@ done
 if [ "$STATUS" = 0 ]; then
   echo "[+] identical across perturbation settings: $PERTURB_VALUES"
 else
-  echo "[-] the output of $TARGET depends on uninitialised heap" >&2
+  echo "[-] the output of $TARGET depends on uninitialized memory" >&2
 fi
 
 exit $STATUS

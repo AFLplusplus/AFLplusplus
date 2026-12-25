@@ -174,6 +174,16 @@ $ECHO "$BLUE[*] Testing: ${AFL_COMPILER}, afl-showmap, afl-fuzz, afl-cmin and af
         CODE=1
       }
     }
+    # Use -V to bound the test if the edge timeout fails to stop the run.
+    if ! AFL_EXIT_ON_NO_NEW_EDGES=1 ../afl-fuzz -V10 -m "${MEM_LIMIT}" -i in \
+        -o out-edge-env -- ./test-instr.plain >edge-timeout.log 2>&1 ||
+       ! grep -q 'No new coverage edge for 1 s' edge-timeout.log ||
+       [ ! -s out-edge-env/default/fuzzer_stats ]; then
+      cat edge-timeout.log
+      $ECHO "$RED[!] AFL_EXIT_ON_NO_NEW_EDGES failed to stop afl-fuzz"
+      CODE=1
+    fi
+    rm -rf out-edge-env edge-timeout.log
     export AFL_QUIET=1
     echo 000000000000000000000000 > in/in2
     echo 111 > in/in3

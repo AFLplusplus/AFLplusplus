@@ -33,10 +33,8 @@ struct custom_mutator *load_custom_mutator(afl_state_t *, const char *);
 struct custom_mutator *load_custom_mutator_py(afl_state_t *, char *);
 #endif
 
-/* Ask the mutators for the operation count of an entry. The first one that
-   answers wins; a mutator that knows nothing about this input says so by
-   returning 0. The state id the hook also reports is accepted for source
-   compatibility and ignored - nothing consumes a state id any more. */
+/* Ask the custom mutators how many operations an entry has. First answer
+   wins. */
 
 void run_afl_custom_describe_state(afl_state_t *afl, struct queue_entry *q,
                                    u8 *mem, u32 len) {
@@ -174,9 +172,10 @@ void setup_custom_mutators(afl_state_t *afl) {
           afl->custom_mutators_count++;
           if (prev_mutator_count > afl->custom_mutators_count)
             FATAL("Maximum Custom Mutator count reached.");
-          fn_token = (u8 *)strsep((char **)&fn, ";:,");
 
         }
+
+        fn_token = (u8 *)strsep((char **)&fn, ";:,");
 
       }
 

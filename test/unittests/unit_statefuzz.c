@@ -1,8 +1,4 @@
-/* Regression tests for state fuzzing mode (-J).
-
-   Covers the arithmetic that decides how an input is judged: the shelf cell
-   that keeps deep inputs from being compared against tiny fast ones, and the
-   allocations the letters ask for. */
+// Tests for state fuzzing mode (-J)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,10 +6,12 @@
 #include <stddef.h>
 #include <setjmp.h>
 #include <math.h>
+#include <sys/time.h>
+#include <sys/wait.h>
 #include <cmocka.h>
 #include "afl-fuzz.h"
 
-/* --- stubs for everything the tested functions do not exercise --- */
+/* --- stubs --- */
 
 AFL_RAND_RETURN rand_next(afl_state_t *afl) {
 
@@ -91,7 +89,10 @@ u64 get_cur_time(void) {
 
 u64 get_cur_time_us(void) {
 
-  return 0;
+  struct timeval tv;
+
+  gettimeofday(&tv, NULL);
+  return (u64)tv.tv_sec * 1000000ULL + (u64)tv.tv_usec;
 
 }
 
@@ -122,8 +123,6 @@ u32 count_non_255_bytes(afl_state_t *afl, u8 *mem) {
   return ret;
 
 }
-
-/* --- fixture --- */
 
 #define TEST_MAP 512
 
@@ -190,7 +189,7 @@ static struct queue_entry *add_entry(void) {
 
 }
 
-/* --- the deep-input shelf --- */
+/* --- shelf --- */
 
 static void test_shelf_cell_separates_depth(void **unused) {
 
@@ -242,8 +241,7 @@ static void test_shelf_cell_separates_cost(void **unused) {
 
 }
 
-/* An operation count is what the achievement axis is for; where a mutator
-   reports one it must beat the file size it falls back to. */
+// the operation count is used instead of the file size if there is one
 
 static void test_shelf_cell_prefers_op_count(void **unused) {
 
@@ -289,7 +287,32 @@ static void test_shelf_cell_always_in_range(void **unused) {
 
 }
 
-/* --- allocation is driven by the letters --- */
+static void test_calibration_asks_for_a_new_shelf(void **unused) {
+
+  (void)unused;
+  struct queue_entry *q;
+
+  setup(STATE_MODE_DEEP);
+  q = add_entry();
+  q->len = 100;
+  q->exec_us = 100;
+
+  state_calibration_stats(afl, q);
+  assert_int_equal(afl->score_changed, 1);
+  teardown();
+
+  setup(STATE_MODE_HIWATER);
+  q = add_entry();
+  q->len = 100;
+  q->exec_us = 100;
+
+  state_calibration_stats(afl, q);
+  assert_int_equal(afl->score_changed, 0);
+  teardown();
+
+}
+
+/* --- setup --- */
 
 static void test_alloc_follows_the_letters(void **unused) {
 
@@ -329,6 +352,141 @@ static void test_alloc_is_idempotent(void **unused) {
 
 }
 
+static void test_credit_counts_an_entry_once(void **unused) {
+
+  (void)unused;
+  setup(STATE_MODE_HIWATER);
+
+  struct queue_entry *hw = add_entry();
+  struct queue_entry *ijon = add_entry();
+
+  hw->hw_only = 1;
+  ijon->ijon_only = 1;
+
+  afl->queue_cur = hw;
+  state_credit_parent(afl, 1);
+  state_credit_parent(afl, 1);
+  afl->queue_cur = ijon;
+  state_credit_parent(afl, 1);
+  state_credit_parent(afl, 1);
+
+  assert_int_equal(afl->hw_only_paid, 1);
+  assert_int_equal(afl->ijon_only_paid, 1);
+
+  teardown();
+
+}
+
+static void test_credit_needs_a_coverage_find(void **unused) {
+
+  (void)unused;
+  setup(STATE_MODE_HIWATER);
+
+  struct queue_entry *q = add_entry();
+
+  q->hw_only = 1;
+  afl->queue_cur = q;
+  state_credit_parent(afl, 0);
+
+  assert_int_equal(afl->hw_only_paid, 0);
+
+  teardown();
+
+}
+
+static void test_credit_ignores_synced_finds(void **unused) {
+
+  (void)unused;
+  setup(STATE_MODE_HIWATER);
+
+  struct queue_entry *q = add_entry();
+
+  q->hw_only = 1;
+  afl->queue_cur = q;
+  afl->syncing_party = "other";
+  state_credit_parent(afl, 1);
+
+  assert_int_equal(afl->hw_only_paid, 0);
+
+  teardown();
+
+}
+
+static void test_credit_ignores_ordinary_parents(void **unused) {
+
+  (void)unused;
+  setup(STATE_MODE_HIWATER);
+
+  afl->queue_cur = add_entry();
+  state_credit_parent(afl, 1);
+  afl->queue_cur = NULL;
+  state_credit_parent(afl, 1);
+
+  assert_int_equal(afl->hw_only_paid, 0);
+  assert_int_equal(afl->ijon_only_paid, 0);
+
+  teardown();
+
+}
+
+static pid_t spawn_sleeper(u32 us) {
+
+  pid_t pid = fork();
+
+  assert_true(pid >= 0);
+  if (!pid) {
+
+    usleep(us);
+    _exit(0);
+
+  }
+
+  return pid;
+
+}
+
+static void test_wait_child_times_short_runs(void **unused) {
+
+  (void)unused;
+  setup(STATE_MODE_BENCH);
+
+  u64 best = UINT64_MAX, reference = UINT64_MAX;
+  int status;
+
+  for (u32 i = 0; i < 50; i++) {
+
+    u64 start = get_cur_time_us(), us = 0;
+
+    assert_true(waitpid(spawn_sleeper(200), &status, 0) > 0);
+    reference = MIN(reference, get_cur_time_us() - start);
+
+    assert_int_equal(state_wait_child(afl, spawn_sleeper(200), 5000, &us), 1);
+    best = MIN(best, us);
+
+  }
+
+  assert_true(best <= reference + 500);
+
+  teardown();
+
+}
+
+static void test_wait_child_enforces_the_deadline(void **unused) {
+
+  (void)unused;
+  setup(STATE_MODE_BENCH);
+
+  pid_t pid = spawn_sleeper(30000000);
+  u64   us = 0;
+  int   status;
+
+  assert_int_equal(state_wait_child(afl, pid, 20, &us), 0);
+  assert_int_equal(waitpid(pid, &status, WNOHANG), -1);
+
+  teardown();
+
+}
+
 int main(void) {
 
   const struct CMUnitTest tests[] = {
@@ -337,8 +495,15 @@ int main(void) {
       cmocka_unit_test(test_shelf_cell_separates_cost),
       cmocka_unit_test(test_shelf_cell_prefers_op_count),
       cmocka_unit_test(test_shelf_cell_always_in_range),
+      cmocka_unit_test(test_calibration_asks_for_a_new_shelf),
       cmocka_unit_test(test_alloc_follows_the_letters),
       cmocka_unit_test(test_alloc_is_idempotent),
+      cmocka_unit_test(test_credit_counts_an_entry_once),
+      cmocka_unit_test(test_credit_needs_a_coverage_find),
+      cmocka_unit_test(test_credit_ignores_synced_finds),
+      cmocka_unit_test(test_credit_ignores_ordinary_parents),
+      cmocka_unit_test(test_wait_child_times_short_runs),
+      cmocka_unit_test(test_wait_child_enforces_the_deadline),
 
   };
 

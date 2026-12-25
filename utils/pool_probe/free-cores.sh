@@ -1,16 +1,19 @@
 #!/bin/sh
 #
-# free-cores.sh - what a shared fuzzing host has spare, and which CPUs other
-# people's campaigns already hold.
+# Show which CPU cores of a remote host are not used by a fuzzer
 #
-# Read-only: starts nothing, kills nothing. Run this before launching any
-# measurement arm on bigfuzz or fuzzybear.
-#
-# usage: free-cores.sh [host ...]        (default: bigfuzz fuzzybear)
+# usage: free-cores.sh <host> [host ...]
 
 set -u
 
-HOSTS="${*:-bigfuzz fuzzybear}"
+if [ $# -eq 0 ]; then
+
+  echo "usage: $0 <host> [host ...]" >&2
+  exit 1
+
+fi
+
+HOSTS="$*"
 
 for h in $HOSTS; do
 

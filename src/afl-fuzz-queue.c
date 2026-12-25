@@ -467,8 +467,7 @@ void create_alias_table(afl_state_t *afl) {
         double weight = 1.0;
         {  // inline does result in a compile error with LTO, weird
 
-          double ref_exec_us = avg_exec_us, ref_len = avg_len,
-                 ref_bitmap_size = avg_bitmap_size;
+          double ref_exec_us = avg_exec_us, ref_len = avg_len;
 
           if (unlikely(cell_score) && q->shelf_cell < STATE_SHELF_CELLS &&
               afl->shelf_count[q->shelf_cell] >= 2) {
@@ -589,7 +588,7 @@ void create_alias_table(afl_state_t *afl) {
 
           }
 
-          double bms = P[i] / ref_bitmap_size;
+          double bms = P[i] / avg_bitmap_size;
           if (likely(bms < 0.1)) {
 
             weight *= 0.01;
@@ -1634,7 +1633,8 @@ static void minimize_queue_disable(afl_state_t *afl) {
 
 }
 
-/* Rebuild the per-cell witness shelf from the live queue entries. */
+/* Pick the winners of each shelf cell: shortest, fastest, highest coverage and
+   deepest entry. */
 
 static void state_shelf_rebuild(afl_state_t *afl) {
 
@@ -1675,10 +1675,6 @@ static void state_shelf_rebuild(afl_state_t *afl) {
 
   }
 
-  /* Counted here rather than in create_alias_table(), which only reaches its
-     per-cell block for schedules below RARE - the count belongs with the
-     witnesses it is reported next to. */
-
   u32 c, used = 0;
 
   for (c = 0; c < STATE_SHELF_CELLS; c++) {
@@ -1691,7 +1687,7 @@ static void state_shelf_rebuild(afl_state_t *afl) {
 
 }
 
-/* Favor every live shelf witness, on the same terms as a set-cover winner. */
+/* Mark all shelf winners as favored. */
 
 static void state_shelf_favor(afl_state_t *afl) {
 
@@ -1902,8 +1898,6 @@ u32 calculate_score(afl_state_t *afl, struct queue_entry *q) {
 
   u32 avg_exec_us = afl->total_cal_us / cal_cycles;
   u32 avg_bitmap_size = afl->total_bitmap_size / bitmap_entries;
-
-  u32 score_bits = q->bitmap_size;
   u32 perf_score = 100;
 
   /* Adjust score based on execution speed of this path, compared to the
@@ -1955,27 +1949,27 @@ u32 calculate_score(afl_state_t *afl, struct queue_entry *q) {
   /* Adjust score based on bitmap size. The working theory is that better
      coverage translates to better targets. Multiplier from 0.25x to 3x. */
 
-  if (score_bits * 0.3 > avg_bitmap_size) {
+  if (q->bitmap_size * 0.3 > avg_bitmap_size) {
 
     perf_score *= 3;
 
-  } else if (score_bits * 0.5 > avg_bitmap_size) {
+  } else if (q->bitmap_size * 0.5 > avg_bitmap_size) {
 
     perf_score *= 2;
 
-  } else if (score_bits * 0.75 > avg_bitmap_size) {
+  } else if (q->bitmap_size * 0.75 > avg_bitmap_size) {
 
     perf_score *= 1.5;
 
-  } else if (score_bits * 3 < avg_bitmap_size) {
+  } else if (q->bitmap_size * 3 < avg_bitmap_size) {
 
     perf_score *= 0.25;
 
-  } else if (score_bits * 2 < avg_bitmap_size) {
+  } else if (q->bitmap_size * 2 < avg_bitmap_size) {
 
     perf_score *= 0.5;
 
-  } else if (score_bits * 1.5 < avg_bitmap_size) {
+  } else if (q->bitmap_size * 1.5 < avg_bitmap_size) {
 
     perf_score *= 0.75;
 

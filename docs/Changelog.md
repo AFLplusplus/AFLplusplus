@@ -4,7 +4,17 @@
   release of the tool. See README.md for the general instruction manual.
 
 ### Version ++5.04a (dev)
+  ! new state fuzzing mode `-J` for stateful targets (protocols, databases,
+    filesystems), see docs/fuzzing_stateful_targets.md
+  ! `AFL_LLVM_AUTOSTATE=1` lets afl-clang-fast find state variables and use them
+    for the coverage, see docs/IJON.md
   - afl-fuzz
+    - IJON: `AFL_IJON_ADMIT_PCT` limits how many inputs are saved because of
+      `IJON_SET`/`IJON_INC`, `AFL_IJON_REPLAY_INTERVAL` sets how often
+      `IJON_MAX` inputs are used, and there are new `ijon_*` entries in
+      `fuzzer_stats`
+    - new `cov_edges_found` in `fuzzer_stats`, the edges without the IJON map
+    - `AFL_TIME_ACCOUNTING` measures the time spent in the target
     - frameshift timeout fix (fixes spurious timeouts that can occur, especially
       with persistent loop counts of 1
     - timeout fix for slow starting targets (until they reach the fork server)
@@ -26,6 +36,7 @@
       the same binary twice (thanks to @martinus)
     - invalid `AFL_CRASH_EXITCODE` values (e.g. `abc`, `1x`) are now rejected
       by all tools (thanks to @raaller)
+    - 32-bit Linux with a 64-bit `time_t` (musl) and riscv now build and work
   - afl-cc
     - fix fork server crash with signal 11 before the first input for targets
       that define their own `getenv()` and have more than 64k edges (regression
@@ -36,6 +47,10 @@
     - macOS: `__AFL_LOOP` is now detected by the PCGUARD and LTO passes
       (Mach-O symbol prefix)
     - macOS: fix writes past the shared map with IJON or the bug oracle map
+    - fix a crash with IJON in large targets with instrumented shared libraries
+      on systems that use POSIX shared memory (macOS)
+    - `AFL_LLVM_MAP_ADDR` works again for targets with more than two million
+      edges
     - macOS: fix clang crashing with "pointer being freed was not allocated"
       when`AFL_LLVM_DICT2FILE` is set
     - FreeBSD: fix occasional fork server hangs in waitpid() after hours of
@@ -51,6 +66,7 @@
   - afl-addseeds
     - handle paths with spaces and special characters (thanks to
       @sahilphad07-sudo)
+  - afl-system-config/afl-persistent-config updated for more performance
   - frida_mode:
     - bump to 17.24.3
     - iOS: prefetch uses anonymous shared memory, System V shm killed the
@@ -71,6 +87,9 @@
     - qasan: fix build with libcs where `FILE` is an opaque type (thanks to
       @qiyuhuating)
   - custom mutators
+    - new optional functions `afl_custom_describe_state()` and
+      `afl_custom_describe_state_ops()` to report the operations in an input
+    - added `custom_mutators/state_records` for stateful targets
     - grammar_mutator: fixes
     - gramatron: lots of fixes (thanks to @renatahodovan)
     - added `custom_mutators/compiler_fuzzer`: the afl-compiler-fuzzer
@@ -79,12 +98,6 @@
 
 
 ### Version ++5.03c (release)
-  ! State fuzzing mode, enabled with `-J`, for targets that remember what you
-    sent them before (protocols, databases, filesystems). Off by default and
-    inert without `-J`. See docs/fuzzing_stateful_targets.md. Parameters can be
-    selected by letter, by default on are `dcbm` (deep-input shelf, harness
-    self-check, cost benchmark, hit-count high-water channel), which is the
-    launch line the measurements favour.
   ! Value Profile implementation for AFL++ by Khaled Yakdan (@kyakdan) that
     is much more efficient and intelligent than the libfuzzer implementation.
     Enable in the fuzz target with `AFL_LLVM_VALUE_PROFILE=1` and enable for
@@ -105,7 +118,6 @@
       minimize the the queue like afl-cmin does and make the coverage of the
       removed entries rediscoverable. Inspired by `Novelty Not Found: Adaptive
       Fuzzer Restarts to Improve Input Space Coverage`
-    - IJON: the three channels are now bounded and reported separately.
     - sending `SIGUSR2` forces a sync (AFL internal sync and foreign `-F` ) as
       soon as the current queue entry has been fuzzed
     - the trimming stage no longer throws away what it produces: crashes,
@@ -135,9 +147,6 @@
     - a custom mutator that fails to load because it was built with an
       instrumenting compiler is named as such instead of just showing the
       missing `__afl_*` symbol
-  - custom mutators: new optional `afl_custom_describe_state()`, through which
-    a mutator that understands the input format reports how many operations an
-    input performs and an id for the state it reaches.
   - afl-cc
     - remove classic AFL instrumentation (colliding coverage), as `AFL_LLVM_PATH`
       and `AFL_LLVM_CALLER` replace these mostly and are overall much better

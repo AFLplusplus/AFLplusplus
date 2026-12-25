@@ -1,24 +1,16 @@
 #!/bin/bash
-# Per-instance CPU accounting: how much CPU the arm actually got, and how it
-# split between fuzzer-side and target-side work. Reads the whole process tree
-# so that both live and already-reaped descendants are counted.
+# Show the CPU time of running afl-fuzz instances, split into afl-fuzz and target
 #
-# This is the comparison to make between two arms, not execs_done: more
-# executions can mean less fuzzer-side overhead or cheaper inputs, and those have
-# opposite implications. Check first that total CPU is equal between the arms;
-# if it is not, they did not get the same machine.
-#
-# usage: cpu-split.sh [output-dir prefix]     (default /tmp/pool-p0)
+# usage: cpu-split.sh [output-dir prefix]
 
-PREFIX="${1:-/tmp/pool-p0}"
+PREFIX="${1:-}"
 HZ=$(getconf CLK_TCK)
-descend() {  # echo pid and all descendants
+descend() {  # pid and all children
   echo "$1"
   for c in $(cat /proc/$1/task/$1/children 2>/dev/null); do descend "$c"; done
 }
 printf "%-24s %6s %9s %9s %9s %9s %11s\n" instance wall own_s child_s total_s util%% cpu_us_exec
 for p in $(pgrep -x afl-fuzz); do
-  # which output dir is this
   O=$(tr "\0" "\n" < /proc/$p/cmdline 2>/dev/null \
         | awk '$0 == "-o" { getline; print; exit }')
   case "$O" in "${PREFIX}"*) ;; *) continue ;; esac
@@ -28,7 +20,7 @@ for p in $(pgrep -x afl-fuzz); do
   read -r -a F < <(cut -d" " -f14-17 /proc/$p/stat 2>/dev/null)
   OWN=$(( ${F[0]:-0} + ${F[1]:-0} ))
   REAPED=$(( ${F[2]:-0} + ${F[3]:-0} ))
-  # descendants (the forkserver and anything it holds)
+  # forkserver and target
   KIDS=0
   for d in $(descend "$p" | tail -n +2); do
     read -r -a G < <(cut -d" " -f14-17 /proc/$d/stat 2>/dev/null)

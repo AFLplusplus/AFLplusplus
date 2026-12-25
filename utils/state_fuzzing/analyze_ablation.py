@@ -1,27 +1,12 @@
 #!/usr/bin/env python3
-"""Summarise a state fuzzing ablation run produced by run_ablation.sh.
+"""Show the results of run_ablation.sh.
 
-The headline is source coverage, measured by replaying each arm's final corpus
-through one coverage build (run_ablation.sh -c/-s). That is the only unit the
-arms share. edges_found is what the fuzzer counted in its own coverage map, and
-that map is not the same object in two binaries: arms C and E run a different
-target, and folding a state hash into the edge index changes what one edge is.
-It is reported for context and flagged, never used for a contrast when coverage
-data is present.
+Compares the source code coverage if there was a coverage build (-c and -s),
+otherwise edges_found, which is not comparable between different binaries.
 
-Reports three normalised numbers, not one:
-
-  per wall-clock second   what you get for an hour of machine time
-  per execution           whether the executor or the search improved
-  per operation           the only axis that stays comparable once one input
-                          byte can drive a thousand target operations
-
-The per-operation axis needs the harness to write its total operation count to
-the file named by AFL_OPS_COUNTER_FILE; run_ablation.sh sets that variable. It
-is reported as n/a when the harness does not cooperate.
-
-"States found" is deliberately not reported as a result. A broken observer that
-hashes the clock finds millions of them.
+The numbers are also shown per second, per million executions and per million
+operations. The last one needs a harness that writes its number of operations to
+AFL_OPS_COUNTER_FILE, see README.md.
 """
 
 import json
@@ -32,22 +17,20 @@ import sys
 ARMS = ["A", "B", "C", "D", "E"]
 
 ARM_DESC = {
-    "A": "baseline: normal coverage, normal executor",
-    "B": "improved executor",
-    "C": "improved executor + record mutator",
-    "D": "improved executor + state signal",
-    "E": "improved executor + records + state",
+    "A": "normal afl-fuzz",
+    "B": "afl-fuzz -J",
+    "C": "afl-fuzz -J + record mutator",
+    "D": "afl-fuzz -J + state annotations",
+    "E": "afl-fuzz -J + record mutator + state annotations",
 }
 
-# Differences that the experiment exists to produce.
 CONTRASTS = [
-    ("B", "A", "engineering wins"),
-    ("D", "B", "state wins"),
-    ("C", "B", "record mutator wins"),
-    ("E", "D", "records on top of state"),
+    ("B", "A", "-J"),
+    ("D", "B", "state annotations"),
+    ("C", "B", "record mutator"),
+    ("E", "D", "record mutator with state"),
 ]
 
-# Reported for context, never as the headline.
 CONTEXT_KEYS = [
     "target_time_pct",
     "slow_path_pct",
@@ -83,7 +66,7 @@ def as_float(stats, key, default=0.0):
 
 
 def find_runs(root, arm):
-    """Every fuzzer_stats under <root>/<arm>/, one per repetition."""
+    """All fuzzer_stats in <root>/<arm>/."""
     runs = []
     arm_dir = os.path.join(root, arm)
     if not os.path.isdir(arm_dir):
@@ -92,7 +75,6 @@ def find_runs(root, arm):
         rep_dir = os.path.join(arm_dir, rep)
         if not os.path.isdir(rep_dir):
             continue
-        # afl-fuzz puts fuzzer_stats in <out>/default/ unless -M/-S is used.
         for cand in (
             os.path.join(rep_dir, "default", "fuzzer_stats"),
             os.path.join(rep_dir, "fuzzer_stats"),
@@ -107,7 +89,7 @@ def find_runs(root, arm):
 
 
 def read_cov(rep_dir):
-    """Coverage summary written by replay_coverage.sh, or None."""
+    """Result of replay_coverage.sh, or None."""
     path = os.path.join(rep_dir, "cov", "summary.json")
     try:
         with open(path) as fh:
@@ -119,13 +101,14 @@ def read_cov(rep_dir):
 def read_ops(path):
     try:
         with open(path, "r") as fh:
-            return float(fh.read().strip())
+            counts = [float(line) for line in fh if line.strip()]
     except (OSError, ValueError):
         return None
+    return sum(counts) if counts else None
 
 
 def summarise(runs):
-    """Median of the three normalised rates, plus the raw result."""
+    """Median of all runs."""
     if not runs:
         return None
 
@@ -140,8 +123,6 @@ def summarise(runs):
         ops = st.get("_ops")
         cov = st.get("_cov")
 
-        # Normalise the fair metric when it exists, the fuzzer's own count when
-        # it does not - and say which, rather than silently mixing them.
         primary = found
         if cov:
             primary = cov["regions_covered"]
@@ -201,20 +182,18 @@ def main(argv):
         all_denoms |= r["denoms"]
     if len(all_denoms) > 1:
         print()
-        print("!! the coverage builds do not agree on how much code there is:")
+        print("!! the coverage builds have different amounts of code:")
         for d in sorted(all_denoms):
             print(f"     regions_total={d[0]} lines_total={d[1]}")
-        print("   The arms are being scored against different denominators, so")
-        print("   the comparison is invalid. Use one -s for all arms, and give")
-        print("   -x to drop the harness sources that differ between them.")
+        print("   The results can not be compared. Use -x to ignore the source")
+        print("   files that are different, e.g. the harness.")
 
     print()
     print("=== results ===")
     print()
     if not have_cov:
-        print("!! no coverage replay data: falling back to edges_found, which is")
-        print("   NOT comparable across arms that run different binaries.")
-        print("   Re-run with -c and -s. Treat everything below as indicative.")
+        print("!! no coverage data, using edges_found. This is not comparable")
+        print("   between different binaries, use -c and -s in run_ablation.sh.")
         print()
 
     label = "regions" if have_cov else "edges*"
@@ -239,7 +218,7 @@ def main(argv):
         )
     if have_cov:
         print()
-        print("edges_found, for context only - not comparable across arms:")
+        print("edges_found (not comparable between different binaries):")
         for arm in ARMS:
             r = results.get(arm)
             if r:
@@ -247,7 +226,7 @@ def main(argv):
                       f"({r['edges_min']:.0f}-{r['edges_max']:.0f})")
 
     print()
-    print("=== contrasts ===")
+    print("=== differences ===")
     print()
     any_contrast = False
     for hi, lo, label in CONTRASTS:
@@ -262,15 +241,15 @@ def main(argv):
                      b[key + "_max"] - b[key + "_min"])
         note = ""
         if abs(delta) <= spread:
-            note = "  <- within run-to-run spread, do not read anything into it"
+            note = "  <- smaller than the variation between the runs"
         print(f"{hi} - {lo}  {label:<26}{delta:>+10.0f} {metric} "
               f"({pct:+.1f}%){note}")
 
     if not any_contrast:
-        print("(need at least two arms to contrast)")
+        print("(not enough results to compare)")
 
     print()
-    print("=== context, not results ===")
+    print("=== other statistics (first run) ===")
     print()
     for arm in ARMS:
         r = results.get(arm)
@@ -283,16 +262,12 @@ def main(argv):
 
     if not any(r["per_op"] is not None for r in results.values()):
         print()
-        print("note: no per-operation numbers. Once one input byte can drive a")
-        print("      thousand target operations, executions per second stops")
-        print("      being comparable across arms. Have the harness write its")
-        print("      operation count to $AFL_OPS_COUNTER_FILE.")
+        print("note: no numbers per operation, the harness did not write to")
+        print("      AFL_OPS_COUNTER_FILE.")
 
     if any(r["n"] < 3 for r in results.values()):
         print()
-        print("note: fewer than 3 repetitions in at least one arm. Fuzzing")
-        print("      run-to-run variance routinely exceeds the effect sizes")
-        print("      being measured here; treat single runs as anecdotes.")
+        print("note: less than 3 runs, this is not enough for a comparison.")
 
     print()
     return 0

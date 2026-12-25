@@ -1,19 +1,11 @@
 #!/bin/bash
-# prefix-share.sh - does an execution cost scale with input length?
+# Check if a shorter input makes an execution faster
 #
-# The §7.3 question for a target with no mutator that reports operation
-# boundaries. A snapshot pool removes prefix replay, so if truncating the input
-# does not make an execution cheaper there is nothing for a pool to remove, and
-# the answer is a no-go however good the Amdahl and -Jb readings are.
-#
-# Method: run `afl-fuzz -Jb` on a one-seed input directory and read
-# cost_fork_us, which is 200 forkserver executions of that one seed. Repeat with
-# the seed truncated to a fraction of its bytes. For an input that is a sequence
-# of operations, taking the first f% of the bytes is roughly taking the first f%
-# of the operations.
+# Runs afl-fuzz -Jb with the seed and with the first 50%, 25% and 10% of it, and
+# compares cost_fork_us.
 #
 # usage: prefix-share.sh <afl-fuzz> <seed-file> <core> -- <target...>
-#        (@@ in the target argv is replaced with the input file)
+#        (@@ in the target arguments is replaced with the input file)
 
 set -u
 
@@ -63,8 +55,6 @@ done
 
 cat <<'EOF'
 
-Reading: a share that stays near 100% as the fraction falls means the execution
-cost is fixed per-execution work, not input-proportional, and prefix replay is
-~0% of target time - a §7.3 no-go. A share that falls roughly with the fraction
-means prefix replay is real and worth its own measurement.
+If the share stays close to 100% for the shorter inputs then the time does not
+depend on the input and a snapshot of a prefix will not help.
 EOF

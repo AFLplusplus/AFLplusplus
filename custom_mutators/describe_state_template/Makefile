@@ -1,10 +1,7 @@
 #
 # describe_state_template - report operation counts to afl-fuzz
 #
-# SO_CC rather than CC: afl-fuzz dlopens mutators with RTLD_NOW, and an
-# instrumented .so needs __afl_area_ptr from the target, so building this with
-# afl-clang-fast would abort every instance at startup. Overriding CC in the
-# environment must not be able to reach it.
+# SO_CC and not CC, afl-fuzz can not load an instrumented library
 #
 
 CFLAGS ?= -Wall -Wextra

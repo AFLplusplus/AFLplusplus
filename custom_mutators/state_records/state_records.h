@@ -1,19 +1,12 @@
 /*
-   state_records - a resynchronising record format for stateful targets
-   --------------------------------------------------------------------
+   state_records - record format for stateful targets
+   --------------------------------------------------
 
-   Written for AFL++.
+   An input is a sequence of records without a file header. The length of a
+   record is only used if it ends at the next marker or the end of the input, so
+   byte mutations damage one record and not the whole input. See README.md.
 
-   An input is a bare concatenation of records. There is no file header, no
-   leading length and no item count, and the per-record length is a hint that
-   the decoder validates against the next sync marker rather than the only
-   separator. Both properties exist so that ordinary byte mutation of an
-   encoded program damages one record instead of the whole input; see
-   README.md for the numbers.
-
-   This header is self contained: it needs nothing but <stdint.h>,
-   <stddef.h> and <string.h>, so a target harness can decode records without
-   linking or including anything from AFL++.
+   This file has no dependency on AFL++, just include it in your harness.
  */
 
 #ifndef _STATE_RECORDS_H
@@ -23,7 +16,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* One record on the wire:
+/* A record:
 
      offset 0   0x5a         sync marker byte 0
      offset 1   0xa5         sync marker byte 1
@@ -40,9 +33,7 @@
 #define STATE_REC_HDR 8
 #define STATE_REC_MAX_PAYLOAD 0xffff
 
-/* The slot store the records address. dst and src are taken modulo this, so
-   every byte value names a live slot and no record is ever rejected for
-   naming one that does not exist. */
+/* Number of slots, dst and src are taken modulo this. */
 
 #define STATE_REC_SLOTS 8
 #define STATE_REC_SLOT(x) ((x) & (STATE_REC_SLOTS - 1))
@@ -72,9 +63,7 @@ typedef struct state_rec {
 
 } state_rec_t;
 
-/* True when the opcode leaves a usable value in dst, i.e. when a later record
-   naming that slot as src has something to read. The mutator uses this to
-   prefer slots an earlier record actually wrote. */
+/* Does the opcode write to dst? */
 
 static inline int state_op_writes_dst(uint8_t opcode) {
 
@@ -83,7 +72,7 @@ static inline int state_op_writes_dst(uint8_t opcode) {
 
 }
 
-/* True when the opcode consumes src. */
+/* Does the opcode read src? */
 
 static inline int state_op_reads_src(uint8_t opcode) {
 
@@ -119,7 +108,7 @@ static inline const char *state_op_name(uint8_t opcode) {
 
 }
 
-/* Fill in a record. The payload is not copied, the caller keeps it alive. */
+/* Fill in a record, the payload is not copied. */
 
 static inline void state_rec_make(state_rec_t *rec, uint8_t opcode, uint8_t dst,
                                   uint8_t src, uint8_t flags,
@@ -134,8 +123,7 @@ static inline void state_rec_make(state_rec_t *rec, uint8_t opcode, uint8_t dst,
 
 }
 
-/* Index of the first sync marker at or after from, or len when there is
-   none. */
+/* Position of the next marker, len if there is none. */
 
 static inline size_t state_rec_scan(const uint8_t *buf, size_t len,
                                     size_t from) {
@@ -158,9 +146,7 @@ static inline size_t state_rec_scan(const uint8_t *buf, size_t len,
 
 }
 
-/* The length hint is only believed when the bytes it points at are the next
-   sync marker or the end of the buffer. This is the rule that makes the
-   format survive an inserted or deleted byte. */
+/* Is there a marker at this position or does the buffer end here? */
 
 static inline int state_rec_boundary_ok(const uint8_t *buf, size_t len,
                                         size_t end) {
@@ -171,10 +157,9 @@ static inline int state_rec_boundary_ok(const uint8_t *buf, size_t len,
 
 }
 
-/* Decode buf into at most max_recs records and return how many were found.
-   Any byte string decodes to some record list; bytes before the first marker
-   are skipped, a hint that fails validation is discarded and the payload runs
-   to the next marker instead. out may be NULL to count records only. */
+/* Decode up to max_recs records and return their number. Bytes before the first
+   marker are skipped. If the length is wrong the payload ends at the next
+   marker. out can be NULL to just count the records. */
 
 static inline size_t state_rec_decode(const uint8_t *buf, size_t len,
                                       state_rec_t *out, size_t max_recs) {
@@ -226,7 +211,7 @@ static inline size_t state_rec_decode(const uint8_t *buf, size_t len,
 
 }
 
-/* Bytes state_rec_encode() needs for n records. */
+/* Buffer size needed to encode n records. */
 
 static inline size_t state_rec_encoded_len(const state_rec_t *recs, size_t n) {
 
@@ -244,10 +229,8 @@ static inline size_t state_rec_encoded_len(const state_rec_t *recs, size_t n) {
 
 }
 
-/* Encode records into out and return the bytes written. Records are written
-   whole: when the next one does not fit in out_cap, encoding stops and the
-   result is the prefix that did fit, which is how callers honour a size
-   limit without producing a truncated record. */
+/* Encode the records and return the number of bytes written. Stops at the first
+   record that does not fit into out_cap. */
 
 static inline size_t state_rec_encode(const state_rec_t *recs, size_t n,
                                       uint8_t *out, size_t out_cap) {

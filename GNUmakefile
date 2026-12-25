@@ -214,6 +214,14 @@ ifeq "$(SYS)" "Haiku"
   #SPECIAL_PERFORMANCE += -DUSEMMAP=1
 endif
 
+# QNX is always cross-compiled: pass SYS=QNX ARCH=<cpu> CC="qcc -V<variant>".
+# It has no SysV shared memory; sockets live in libsocket.
+ifeq "$(SYS)" "QNX"
+  SHMAT_OK=0
+  override CFLAGS  += -DUSEMMAP=1 -D_QNX_SOURCE
+  override LDFLAGS += -lsocket
+endif
+
 AFL_FUZZ_FILES = $(wildcard src/afl-fuzz*.c) src/afl-main.c
 
 ifneq "$(shell command -v python3m 2>/dev/null)" ""
@@ -630,7 +638,7 @@ test/unittests/unit_mopt.o : $(COMM_HDR) include/afl-fuzz.h test/unittests/unit_
 	@$(CC) $(CFLAGS) $(ASAN_CFLAGS) -c test/unittests/unit_mopt.c -o test/unittests/unit_mopt.o
 
 unit_mopt: test/unittests/unit_mopt.o src/afl-fuzz-mopt-adaptive.o
-	@$(CC) $(CFLAGS) $(ASAN_CFLAGS) -Wl,--wrap=exit -Wl,--wrap=printf $^ -o test/unittests/unit_mopt $(LDFLAGS) $(ASAN_LDFLAGS) -lcmocka
+	@$(CC) $(CFLAGS) $(ASAN_CFLAGS) $^ -o test/unittests/unit_mopt $(LDFLAGS) $(ASAN_LDFLAGS) -lcmocka
 	./test/unittests/unit_mopt
 
 unit_cmplog: include/types.h include/cmplog.h test/unittests/unit_cmplog.c

@@ -1,7 +1,4 @@
-/* Deliberately broken example for the exact-size buffer: one byte past the
-   end. In a malloc'd buffer this lands in slack and nothing happens; here it
-   hits the guard page, so the process must die on SIGSEGV (exit 139 under a
-   shell). The overrun goes through volatile so it survives -O0 and above. */
+/* Writes one byte too much. */
 
 #include <stdio.h>
 #include "../afl-oracles.h"
@@ -34,3 +31,4 @@ int main(void) {
   return 0;
 
 }
+

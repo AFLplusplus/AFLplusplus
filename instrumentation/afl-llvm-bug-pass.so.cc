@@ -2506,11 +2506,10 @@ static Value *inferBufferSizeValueImpl(Value *V, IRBuilder<> &B,
       // Saturate the constant fold too: arrSize * eltBytes overflowing
       // i64 would otherwise wrap silently to a tiny size and trip a
       // bogus SIZEFILL abort.
-      __uint128_t prod =
-          (__uint128_t)Cst->getZExtValue() * (__uint128_t)eltBytes;
-      if (prod > (__uint128_t)UINT64_MAX)
+      uint64_t prod;
+      if (__builtin_mul_overflow(Cst->getZExtValue(), eltBytes, &prod))
         return ConstantInt::get(I64, UINT64_MAX);
-      return ConstantInt::get(I64, (uint64_t)prod);
+      return ConstantInt::get(I64, prod);
 
     }
 

@@ -339,8 +339,8 @@ static void usage(u8 *argv0, int more_help) {
 #if defined(__linux__)
       "  -K dir        - use python script to interact with GUI (GUI mode)\n"
 #endif
-      "  -J[letters]   - state fuzzing mode, for targets that remember what\n"
-      "                  you sent them before (bare -J selects dcbm):\n"
+      "  -J[letters]   - state fuzzing mode for stateful targets, -J without\n"
+      "                  letters is the same as -Jdcbm:\n"
       "                  d=deep-input shelf, c=harness self-check,\n"
       "                  b=execution cost benchmark,\n"
 #ifdef AFL_TARGET_WATCHDOG
@@ -464,6 +464,7 @@ static void usage(u8 *argv0, int more_help) {
       "AFL_DUMB_FORKSRV: use fork server without feedback from target\n"
       "AFL_EXIT_WHEN_DONE: exit when all inputs are run and no new finds are found\n"
       "AFL_EXIT_ON_TIME: exit when no new coverage is found within the specified time\n"
+      "AFL_EXIT_ON_NO_NEW_EDGES=N: stop after N seconds without a new coverage edge\n"
       "AFL_EXIT_ON_SEED_ISSUES: exit on any kind of seed issues\n"
       "AFL_EXPAND_HAVOC_NOW: immediately enable expand havoc mode (default: after 60\n"
       "                      minutes and a cycle without finds)\n"
@@ -2148,6 +2149,32 @@ void afl_check_environment(afl_state_t *afl) {
 
   }
 
+  const char *edge_idle = get_afl_env("AFL_EXIT_ON_NO_NEW_EDGES");
+  if (edge_idle) {
+
+    char *end;
+    errno = 0;
+    u64 seconds = strtoull(edge_idle, &end, 10);
+    if (*edge_idle < '0' || *edge_idle > '9' || *end || errno == ERANGE ||
+        seconds > UINT64_MAX / 1000) {
+
+      FATAL(
+          "Invalid AFL_EXIT_ON_NO_NEW_EDGES value '%s': expected a "
+          "non-negative whole number of seconds",
+          edge_idle);
+
+    }
+
+    if (seconds && afl->non_instrumented_mode) {
+
+      FATAL("AFL_EXIT_ON_NO_NEW_EDGES requires coverage instrumentation");
+
+    }
+
+    afl->edge_idle_timeout_ms = seconds * 1000;
+
+  }
+
   if (afl->afl_env.afl_max_det_extras) {
 
     s32 max_det_extras = atoi(afl->afl_env.afl_max_det_extras);
@@ -2660,8 +2687,19 @@ void afl_setup_environment(afl_state_t *afl) {
 
     }
 
-    if ((!target_hash || prev_target_hash != target_hash) &&
-        !afl->afl_env.afl_force_fastresume) {
+    if (afl->state_mode) {
+
+      u8 fn[PATH_MAX];
+      snprintf(fn, PATH_MAX, "%s/fastresume.bin", afl->out_dir);
+      unlink(fn);
+
+      ACTF(
+          "State fuzzing mode needs to recalibrate the queue, no FAST RESUME.");
+      if (unlikely(afl->fsrv.use_ijon)) { clear_saved_ijon_state(); }
+
+    } else if ((!target_hash || prev_target_hash != target_hash) &&
+
+               !afl->afl_env.afl_force_fastresume) {
 
       ACTF(
           "Target binary is different, cannot perform FAST RESUME! You can set "
@@ -2934,8 +2972,7 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
     u8 *val = alloc_printf("%u", ms);
     setenv("AFL_WATCHDOG_MS", (char *)val, 1);
     ck_free(val);
-    OKF("Target watchdog armed at %u ms, hangs become reproducible crashes",
-        ms);
+    OKF("Target watchdog set to %u ms", ms);
 
   }
 
@@ -3029,13 +3066,7 @@ void afl_alloc_shared_memory(afl_state_t *afl) {
 
     configure_ijon_runtime(afl);
 
-    /* The shared region is [cov | IJON_MAP | IJON_BYTES] and the three
-       printed numbers are those three areas, so they have to add up to the
-       size the target reports. map_size has had MAP_SIZE_IJON_BYTES taken off
-       it by configure_ijon_runtime() and still covers the IJON set/inc area,
-       which the fuzzer tracks as part of its bitmap on purpose, so the
-       coverage area is what is left below MAP_SIZE_IJON_MAP. The whole
-       tracked map is total_edges in fuzzer_stats. */
+    // map_size still includes the IJON set/inc area, see afl-ijon-min.h
     OKF("IJON map: coverage bytes %u, ijon map bytes %u, ijon max size %u",
         (u32)(afl->fsrv.map_size - MAP_SIZE_IJON_MAP), (u32)MAP_SIZE_IJON_MAP,
         (u32)MAP_SIZE_IJON_BYTES);
@@ -3742,7 +3773,7 @@ void afl_load_seeds(afl_state_t *afl) {
   if (unlikely(afl->old_seed_selection))
     afl->seek_to = find_start_position(afl);
 
-  afl->start_time = get_cur_time();
+  state_start_clock(afl);
   afl->last_tmout_probe = afl->start_time;
   if (afl->value_profile_mode == 1) {
 
@@ -3791,15 +3822,15 @@ void afl_load_seeds(afl_state_t *afl) {
   #endif
 
   // real start time, we reset, so this works correctly with -V
-  afl->start_time = get_cur_time();
+  state_start_clock(afl);
 
 }
 
 void stop_fuzzing(afl_state_t *afl) {
 
   afl->force_ui_update = 1;  // ensure the screen is reprinted
-  afl->stop_soon = 1;        // ensure everything is written
-  show_stats(afl);           // print the screen one last time
+  if (!afl->stop_soon) { afl->stop_soon = 1; }
+  show_stats(afl);  // print the screen one last time
   write_bitmap(afl);
   save_auto(afl);
 
@@ -3841,6 +3872,13 @@ void stop_fuzzing(afl_state_t *afl) {
 
     SAYF(CURSOR_SHOW cLRD "\n\n+++ Testing aborted %s +++\n" cRST,
          afl->stop_soon == 2 ? "programmatically" : "by user");
+
+  }
+
+  if (afl->stopped_on_edge_timeout) {
+
+    SAYF(cYEL "[!] " cRST "No new coverage edge for %llu s\n",
+         afl->edge_idle_timeout_ms / 1000);
 
   }
 

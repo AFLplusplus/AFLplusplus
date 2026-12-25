@@ -1,13 +1,10 @@
 /*
-   state_records - AFL++ custom mutator for the record format in
-   state_records.h
-   ---------------------------------------------------------------------
+   state_records - custom mutator for the format in state_records.h
+   ----------------------------------------------------------------
 
-   The mutator works on decoded records, never on the encoded bytes: an
-   input is decoded into a program, one to eight record level operators are
-   stacked on it, and the result is encoded again. Because the format
-   resynchronises, the plain byte mutators keep working on the same inputs at
-   the same time, which is why AFL_CUSTOM_MUTATOR_ONLY is not recommended.
+   Decodes the input into records, applies one to eight operators to them and
+   encodes the result. Do not use this with AFL_CUSTOM_MUTATOR_ONLY, see
+   README.md.
 
    Build:
 
@@ -27,10 +24,6 @@
 #include "afl-fuzz.h"
 #include "state_records.h"
 
-/* Upper bounds. A program longer than this is truncated to it, which keeps
-   every buffer in this file a fixed size and makes the mutator allocation
-   free on the hot path. */
-
 #define STATE_MAX_RECS 1024
 #define STATE_STACK_MAX 8
 #define STATE_GEN_MAX 4
@@ -39,9 +32,8 @@
 #define STATE_ARENA_MAX (16 * 1024 * 1024)
 #define STATE_NO_OFF 0xffffffffU
 
-/* A record while it is being mutated. The payload lives in an arena and is
-   named by an offset, not a pointer, so that growing the arena never
-   invalidates a record. */
+/* Payloads are stored as an offset into the arena because it can move when it
+   grows. */
 
 typedef struct mut_rec {
 
@@ -94,8 +86,6 @@ typedef struct state_mutator {
 
 } state_mutator_t;
 
-/* ---- random ---------------------------------------------------------- */
-
 static inline u64 state_rand64(state_mutator_t *data) {
 
   u64 x = data->rnd[0];
@@ -115,8 +105,6 @@ static inline u32 state_rand_below(state_mutator_t *data, u32 limit) {
   return (u32)(state_rand64(data) % limit);
 
 }
-
-/* ---- payload arena --------------------------------------------------- */
 
 static u32 state_arena_add(state_arena_t *arena, const u8 *src, u32 len) {
 
@@ -152,10 +140,7 @@ static u32 state_arena_add(state_arena_t *arena, const u8 *src, u32 len) {
 
 }
 
-/* ---- decode and encode ----------------------------------------------- */
-
-/* Decode buf into prog, copying every payload into arena. Returns the number
-   of records loaded. */
+/* Decode buf into prog and arena, returns the number of records. */
 
 static u32 state_load(state_mutator_t *data, state_arena_t *arena,
                       const u8 *buf, size_t len, mut_rec_t *prog) {
@@ -184,9 +169,8 @@ static u32 state_load(state_mutator_t *data, state_arena_t *arena,
 
 }
 
-/* Encode prog into *out, which is grown with afl_realloc(). Records are
-   emitted whole, so a program that does not fit in max_size is cut at a
-   record boundary. Returns the encoded length. */
+/* Encode prog into *out and return the length. Records that do not fit into
+   max_size are dropped. */
 
 static size_t state_store(state_mutator_t *data, state_arena_t *arena,
                           const mut_rec_t *prog, u32 n, u8 **out,
@@ -223,8 +207,6 @@ static size_t state_store(state_mutator_t *data, state_arena_t *arena,
   return state_rec_encode(data->scratch, n, *out, cap);
 
 }
-
-/* ---- record level operators ------------------------------------------ */
 
 static u8 state_gen_opcode(state_mutator_t *data) {
 
@@ -267,8 +249,8 @@ static u8 state_gen_opcode(state_mutator_t *data) {
 
 }
 
-/* Pick a slot that one of the first upto records writes, so that a record
-   reading it finds something there. Falls back to any slot. */
+/* Pick a slot that one of the first upto records writes to, or a random one if
+   there is none. */
 
 static u8 state_pick_written(state_mutator_t *data, u32 upto) {
 
@@ -383,8 +365,7 @@ static const char *state_op_duplicate(state_mutator_t *data) {
 
   if (rec.len) {
 
-    /* The source lives in the arena that is about to grow, so reserve first
-       and copy afterwards - afl_realloc() may move and free the old block. */
+    /* the arena can move, so allocate first and then copy */
 
     u32 off = state_arena_add(&data->work, NULL, rec.len);
 
@@ -656,8 +637,6 @@ static const char *state_apply_one(state_mutator_t *data) {
 
 }
 
-/* ---- splicing at record boundaries ----------------------------------- */
-
 static u8 state_slot_mask(const mut_rec_t *rec) {
 
   u8 mask = 0;
@@ -678,10 +657,8 @@ static u8 state_slot_mask(const mut_rec_t *rec) {
 
 }
 
-/* Keep the first cut_a records of our program and append the records from
-   cut_b on of the splice partner. The cut is always between records, and a
-   cut where the two sides touch the same slot is preferred so that the data
-   flow of the spliced program still means something. */
+/* Append the records of the other input from cut_b on to our first cut_a
+   records. Prefer a position where both sides use the same slot. */
 
 static const char *state_splice(state_mutator_t *data, u8 *add_buf,
                                 size_t add_len) {
@@ -718,8 +695,6 @@ static const char *state_splice(state_mutator_t *data, u8 *add_buf,
   return "splice";
 
 }
-
-/* ---- AFL++ custom mutator API ---------------------------------------- */
 
 state_mutator_t *afl_custom_init(afl_state_t *afl, unsigned int seed) {
 
@@ -852,8 +827,7 @@ const char *afl_custom_describe(state_mutator_t *data,
 
 }
 
-/* Trimming removes whole operations. Byte level trimming inside a record only
-   corrupts the record, so this replaces it entirely for this format. */
+/* Trim by removing whole records. */
 
 s32 afl_custom_init_trim(state_mutator_t *data, u8 *buf, size_t buf_size) {
 
@@ -931,22 +905,12 @@ s32 afl_custom_post_trim(state_mutator_t *data, u8 success) {
 
 }
 
-/* --- what state does this input reach? ---
+/* STATE_RECORDS_DIGEST, how to calculate the state id:
 
-   The fuzzer can only schedule on a state signal that names a *class of
-   situations*. This walks the program the way the target does and reports a
-   digest of the live object store at the end of it - which slots are open, and
-   at the coarser levels nothing else. A digest that carried the order of the
-   operations would name a path, not a state, and then every input reaches a
-   new state and the queue fills with everything.
-
-   STATE_RECORDS_DIGEST selects how much is folded in, so the trade can be
-   measured rather than argued:
-
-     0  say nothing
-     1  which slots are open                          (up to 256 classes)
-     2  open slots, whether a commit landed, log2 of the bytes held
-     3  hash of the whole opcode sequence             (a path, not a state) */
+     0  do not report anything
+     1  open slots (default)
+     2  open slots, if there was a commit, log2 of the bytes stored
+     3  hash of all opcodes */
 
 #define STATE_DIGEST_SLOTS 1
 #define STATE_DIGEST_STORE 2
@@ -1006,8 +970,6 @@ u8 afl_custom_describe_state(state_mutator_t *data, const u8 *buf,
     return 1;
 
   }
-
-  /* The same walk the harness does, kept to what survives into the store. */
 
   for (i = 0; i < n; ++i) {
 

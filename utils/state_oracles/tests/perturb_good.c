@@ -1,6 +1,4 @@
-/* Correct counterpart for the uninitialised-memory probe: the buffer is
-   initialised before it is read, so the output is the same at every
-   MALLOC_PERTURB_ value. afl-perturb-check.sh must exit 0 on this. */
+/* Prints initialized memory. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,3 +27,4 @@ int main(void) {
   return 0;
 
 }
+

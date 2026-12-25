@@ -1,6 +1,6 @@
 /*
-   american fuzzy lop++ - state fuzzing measurement and admission
-   --------------------------------------------------------------
+   american fuzzy lop++ - state fuzzing mode
+   -----------------------------------------
 
    Written by Marc Heuse <mh@mh-sec.de>
 
@@ -14,12 +14,9 @@
 
    SPDX-License-Identifier: Apache-2.0
 
-   State fuzzing mode (-J): time accounting, the execution cost benchmark,
-   the harness self-check, the deep-input shelf keying and the hit-count
-   high-water channel.
-
-   Everything here is either off the hot path entirely or guarded by
-   afl->state_mode. See docs/fuzzing_stateful_targets.md.
+   State fuzzing mode (-J): harness self-check, execution cost benchmark,
+   deep-input shelf and hit-count high-water marks.
+   See docs/fuzzing_stateful_targets.md.
 
  */
 
@@ -80,7 +77,7 @@ void state_free(afl_state_t *afl) {
 
 }
 
-/* First queue entry that is still fuzzable, NULL if there is none. */
+/* First enabled queue entry, NULL if there is none. */
 
 static struct queue_entry *state_first_entry(afl_state_t *afl) {
 
@@ -98,8 +95,7 @@ static struct queue_entry *state_first_entry(afl_state_t *afl) {
 
 }
 
-/* One execution of buf outside the fuzzing loop, classified and accounted
-   for as slow-path work. */
+/* Run buf once outside of the fuzzing loop. */
 
 static void state_exec_once(afl_state_t *afl, u8 *buf, u32 len) {
 
@@ -116,9 +112,7 @@ static void state_exec_once(afl_state_t *afl, u8 *buf, u32 len) {
 
 u32 state_shelf_cell(afl_state_t *afl, struct queue_entry *q) {
 
-  /* How much the input achieves. A mutator that speaks the input format
-     reports the operation count, which is the quantity depth was always a
-     proxy for; without one, fall back to the input length. */
+  // number of operations if a custom mutator reports it, otherwise the length
 
   u32 achieved = q->op_count ? q->op_count : q->len;
   u32 depth_b, cost_b;
@@ -137,11 +131,105 @@ u32 state_shelf_cell(afl_state_t *afl, struct queue_entry *q) {
 
 }
 
+void state_start_clock(afl_state_t *afl) {
+
+  afl->start_time = get_cur_time();
+  afl->target_exec_us = 0;
+  afl->target_exec_cnt = 0;
+
+}
+
 void state_calibration_stats(afl_state_t *afl, struct queue_entry *q) {
 
   if (unlikely(afl->hw_bits)) { q->hw_max = afl->hw_max_last; }
 
+  state_update_shelf_cell(afl, q);
+
+}
+
+void state_update_shelf_cell(afl_state_t *afl, struct queue_entry *q) {
+
   q->shelf_cell = state_shelf_cell(afl, q);
+
+  if (afl->state_mode & STATE_MODE_DEEP) { afl->score_changed = 1; }
+
+}
+
+u64 state_find_items(afl_state_t *afl) {
+
+  return (u64)afl->queued_items - afl->vp_only_items - afl->hw_only_admits;
+
+}
+
+static u8 state_drop_child(afl_state_t *afl, u8 *buf, u32 len) {
+
+  if (!afl->fsrv.persistent_mode || afl->fsrv.child_pid <= 0) { return 1; }
+
+  kill(afl->fsrv.child_pid, SIGKILL);
+  state_exec_once(afl, buf, len);
+  return afl->fsrv.child_pid <= 0;
+
+}
+
+static u64 state_time_runs(afl_state_t *afl, u8 *buf, u32 len, u32 runs,
+                           u8 fresh) {
+
+  u32 r;
+  u64 spent_us = 0;
+
+  for (r = 0; r < runs; ++r) {
+
+    if (fresh && !state_drop_child(afl, buf, len)) { return 0; }
+
+    void *use_mem = buf;
+    u64   start_us = get_cur_time_us();
+
+    (void)write_to_testcase(afl, &use_mem, len, 1);
+    (void)fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
+    spent_us += get_cur_time_us() - start_us;
+    afl->trace_foreign = 1;
+    ++afl->slow_path_execs;
+
+    if (unlikely(afl->stop_soon)) { return 0; }
+
+  }
+
+  return MAX((u64)1, spent_us);
+
+}
+
+u8 state_wait_child(afl_state_t *afl, pid_t pid, u32 tmout_ms,
+                    u64 *elapsed_us) {
+
+  int status;
+  u64 start_us = get_cur_time_us();
+
+  while (1) {
+
+    pid_t w = waitpid(pid, &status, WNOHANG);
+    u64   waited_us = get_cur_time_us() - start_us;
+
+    if (w == pid) {
+
+      *elapsed_us = waited_us;
+      return 1;
+
+    }
+
+    if (unlikely(w < 0 && errno != EINTR)) { return 0; }
+
+    if (unlikely(afl->stop_soon) || waited_us / 1000 >= (u64)tmout_ms) {
+
+      kill(-pid, SIGKILL);
+      kill(pid, SIGKILL);
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+      return 0;
+
+    }
+
+    usleep(MAX((u64)20, MIN((u64)1000, waited_us / 16)));
+
+  }
 
 }
 
@@ -157,29 +245,30 @@ void state_cost_bench(afl_state_t *afl) {
   afl->state_bench_done = 1;
 
   u8 *buf = queue_testcase_get(afl, q);
-  u32 r;
-  u64 start_us, stop_us;
+  u8  fresh = afl->fsrv.persistent_mode;
+  u32 r, runs = fresh ? STATE_BENCH_SETUP_RUNS : STATE_BENCH_FORK_RUNS;
+  u64 loop_us = 0, whole_us = state_time_runs(afl, buf, q->len, runs, fresh);
 
-  start_us = get_cur_time_us();
+  if (unlikely(!whole_us)) {
 
-  for (r = 0; r < STATE_BENCH_FORK_RUNS; ++r) {
+    if (!afl->stop_soon) {
 
-    void *use_mem = buf;
+      WARNF("Cost benchmark skipped, could not get a fresh process.");
 
-    (void)write_to_testcase(afl, &use_mem, q->len, 1);
-    (void)fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
-    afl->trace_foreign = 1;
-    ++afl->slow_path_execs;
+    }
 
-    if (unlikely(afl->stop_soon)) { return; }
+    return;
 
   }
 
-  stop_us = get_cur_time_us();
-  afl->fork_cost_us = (stop_us - start_us) / MAX(1U, r);
+  afl->fork_cost_us = whole_us / runs;
 
-  u64 whole_us = stop_us - start_us;
-  u32 whole_runs = MAX(1U, r);
+  if (fresh) {
+
+    loop_us = state_time_runs(afl, buf, q->len, STATE_BENCH_FORK_RUNS, 0) /
+              STATE_BENCH_FORK_RUNS;
+
+  }
 
   {
 
@@ -194,27 +283,12 @@ void state_cost_bench(afl_state_t *afl) {
 
       if (plen && plen < q->len) {
 
-        u64 pstart = get_cur_time_us(), pstop;
+        u64 prefix_us = state_time_runs(afl, buf, plen, runs, fresh);
 
-        for (r = 0; r < STATE_BENCH_FORK_RUNS && !afl->stop_soon; ++r) {
+        if (likely(prefix_us)) {
 
-          void *use_mem = buf;
-
-          (void)write_to_testcase(afl, &use_mem, plen, 1);
-          (void)fuzz_run_target(afl, &afl->fsrv, afl->fsrv.exec_tmout);
-          afl->trace_foreign = 1;
-          ++afl->slow_path_execs;
-
-        }
-
-        pstop = get_cur_time_us();
-
-        if (likely(!afl->stop_soon && r)) {
-
-          afl->prefix_cost_us = (pstop - pstart) / r;
-          afl->prefix_share_pct = ((double)(pstop - pstart) / (double)r) *
-                                  100.0 * (double)whole_runs /
-                                  (double)MAX(1ULL, whole_us);
+          afl->prefix_cost_us = prefix_us / runs;
+          afl->prefix_share_pct = (double)prefix_us * 100.0 / (double)whole_us;
 
         }
 
@@ -223,8 +297,8 @@ void state_cost_bench(afl_state_t *afl) {
     } else if (!ops) {
 
       WARNF(
-          "-Jb cannot decompose prefix and tail: no mutator reports operation "
-          "boundaries (afl_custom_describe_state_ops)");
+          "No custom mutator with afl_custom_describe_state_ops(), -Jb can not "
+          "measure the prefix cost.");
 
     }
 
@@ -263,9 +337,8 @@ void state_cost_bench(afl_state_t *afl) {
 
   }
 
-  /* A target that only hangs when it starts its own process would block the
-     campaign here forever, so every setup run gets a deadline generous enough
-     for real startup work and runs that hit it are killed and discarded. */
+  /* The target might not terminate without the forkserver, so use a generous
+     timeout. */
 
   u32 bench_tmout =
       MAX((u32)1000, MAX(afl->hang_tmout, afl->fsrv.exec_tmout) * 10);
@@ -331,46 +404,20 @@ void state_cost_bench(afl_state_t *afl) {
 
     }
 
-    int status;
-    u64 run_start = get_cur_time_us();
-    u8  reaped = 0;
+    u64 run_us = 0;
 
-    while (1) {
+    if (likely(state_wait_child(afl, pid, bench_tmout, &run_us))) {
 
-      pid_t w = waitpid(pid, &status, WNOHANG);
+      setup_sum_us += run_us;
+      ++setup_ok;
 
-      if (w == pid) {
+    } else {
 
-        reaped = 1;
-        break;
-
-      }
-
-      if (unlikely(w < 0 && errno != EINTR)) { break; }
-
-      if (unlikely(afl->stop_soon) ||
-          (get_cur_time_us() - run_start) / 1000 >= (u64)bench_tmout) {
-
-        kill(-pid, SIGKILL);
-        kill(pid, SIGKILL);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-        setup_slow = 1;
-        break;
-
-      }
-
-      usleep(1000);
+      setup_slow = 1;
 
     }
 
     ++afl->slow_path_execs;
-
-    if (likely(reaped)) {
-
-      setup_sum_us += get_cur_time_us() - run_start;
-      ++setup_ok;
-
-    }
 
   }
 
@@ -382,9 +429,8 @@ void state_cost_bench(afl_state_t *afl) {
   if (unlikely(!setup_ok)) {
 
     WARNF(
-        "Cost benchmark skipped: the target did not finish a standalone run "
-        "within %u ms.\n    It only terminates under the forkserver, so full "
-        "process setup cannot be timed.",
+        "Cost benchmark skipped, the target did not exit within %u ms when run "
+        "without the forkserver.",
         bench_tmout);
     return;
 
@@ -396,20 +442,22 @@ void state_cost_bench(afl_state_t *afl) {
       (double)afl->setup_cost_us / (double)MAX(1ULL, afl->fork_cost_us);
 
   ACTF("Execution cost benchmark (%u forkserver runs, %u process starts):",
-       STATE_BENCH_FORK_RUNS, setup_ok);
+       runs, setup_ok);
 
   if (unlikely(setup_slow)) {
 
     WARNF(
-        "A standalone run exceeded %u ms and was killed, so the process "
-        "setup cost is measured over %u of %u runs.",
+        "The target did not exit within %u ms when run without the "
+        "forkserver, using %u of %u runs.",
         bench_tmout, setup_ok, STATE_BENCH_SETUP_RUNS);
 
   }
 
   SAYF("    fork + run       : %7llu us/exec\n", afl->fork_cost_us);
-  SAYF("    full process set : %7llu us/exec  (%.1fx)\n", afl->setup_cost_us,
+  SAYF("    process start    : %7llu us/exec  (%.1fx)\n", afl->setup_cost_us,
        ratio);
+
+  if (fresh) { SAYF("    loop iteration   : %7llu us/exec\n", loop_us); }
 
   if (afl->prefix_cost_us) {
 
@@ -418,26 +466,31 @@ void state_cost_bench(afl_state_t *afl) {
 
   }
 
-  if (ratio >= 2.0) {
+  if (fresh) {
 
     SAYF(
-        "    => forking is %.0fx cheaper than rebuilding this process. "
-        "Snapshotting the\n"
-        "       post-setup state would gain at most %.0fx here; measure before "
-        "building\n"
-        "       it. Persistent mode (if the harness can reset cleanly) is the "
-        "cheaper\n"
-        "       first move.\n",
-        ratio, ratio);
+        "    => a persistent loop iteration is %.0fx cheaper than a fork, a "
+        "snapshot will\n"
+        "       not help here.\n",
+        (double)afl->fork_cost_us / (double)MAX((u64)1, loop_us));
+
+  } else if (ratio >= 2.0) {
+
+    SAYF(
+        "    => a fork is %.0fx cheaper than a process start, a snapshot after "
+        "the setup can\n"
+        "       not gain more than that. Try persistent mode first if the "
+        "target "
+        "can be reset.\n",
+        ratio);
 
   } else {
 
     SAYF(
-        "    => rebuilding this process is as cheap as forking it (%.1fx). "
-        "Neither a\n"
-        "       snapshot nor persistent mode can win much here; the setup is "
-        "not what\n"
-        "       this campaign is paying for.\n",
+        "    => a process start costs about the same as a fork (%.1fx), "
+        "neither "
+        "a snapshot\n"
+        "       nor persistent mode will gain much.\n",
         ratio);
 
   }
@@ -455,38 +508,20 @@ void state_contract_check(afl_state_t *afl) {
 
   u8 *buf = queue_testcase_get(afl, q);
   u32 i, map_size = afl->fsrv.map_size, diff = 0;
-  u8  have_first = 0;
 
-  if (afl->fsrv.persistent_mode) {
+  u8 fresh = state_drop_child(afl, buf, q->len);
 
-    s32 prev_pid = afl->fsrv.child_pid;
-    u32 tries;
+  if (unlikely(afl->stop_soon)) { return; }
 
-    for (tries = 0; tries < 16; ++tries) {
+  if (unlikely(!fresh)) {
 
-      state_exec_once(afl, buf, q->len);
-
-      if (unlikely(afl->stop_soon)) { return; }
-
-      if (afl->fsrv.child_pid != prev_pid) {
-
-        have_first = 1;
-        break;
-
-      }
-
-      prev_pid = afl->fsrv.child_pid;
-
-    }
+    WARNF("Harness self-check skipped, could not get a fresh process.");
+    return;
 
   }
 
-  if (!have_first) {
-
-    state_exec_once(afl, buf, q->len);
-    if (unlikely(afl->stop_soon)) { return; }
-
-  }
+  state_exec_once(afl, buf, q->len);
+  if (unlikely(afl->stop_soon)) { return; }
 
   memcpy(afl->clean_trace, afl->fsrv.trace_bits, map_size);
 
@@ -506,24 +541,21 @@ void state_contract_check(afl_state_t *afl) {
 
   if (diff) {
 
-    WARNF("harness self-check FAILED.");
+    WARNF("Harness self-check failed!");
     SAYF(
-        "    The same input produced different coverage as execution #1 and "
-        "as\n"
-        "    execution #2 of the same process: %u edges differ.\n"
-        "    In a state harness this is almost always a bug in the harness, "
-        "not in\n"
-        "    the target: something is not reset between iterations (a static, "
-        "a\n"
-        "    cached fd, a global parser context, a leaked allocation).\n"
-        "    Every crash and every saved input from this campaign is suspect "
-        "until\n"
-        "    this is fixed.\n",
+        "    The first and second run of the same input in one process differ "
+        "in "
+        "%u edges.\n"
+        "    Most likely the harness does not reset everything between runs "
+        "(statics,\n"
+        "    cached fds, global contexts, leaked allocations). Fix this first, "
+        "otherwise\n"
+        "    crashes and queue entries might not reproduce.\n",
         diff);
 
   } else {
 
-    OKF("harness self-check passed (exec #1 == exec #2).");
+    OKF("Harness self-check passed.");
 
   }
 
@@ -616,6 +648,28 @@ void hw_absorb(afl_state_t *afl) {
 
 }
 
+void state_credit_parent(afl_state_t *afl, u8 cov_find) {
+
+  struct queue_entry *q = afl->queue_cur;
+
+  if (!cov_find || !q || afl->syncing_party) { return; }
+
+  if (unlikely(q->hw_only && !q->hw_paid)) {
+
+    q->hw_paid = 1;
+    ++afl->hw_only_paid;
+
+  }
+
+  if (unlikely(q->ijon_only && !q->ijon_paid)) {
+
+    q->ijon_paid = 1;
+    ++afl->ijon_only_paid;
+
+  }
+
+}
+
 void hw_admit_bound(afl_state_t *afl) {
 
   u32 cap = (u32)afl->afl_env.afl_state_admit_pct;
@@ -639,9 +693,9 @@ void hw_admit_bound(afl_state_t *afl) {
   afl->hw_admit_off = 1;
 
   WARNF(
-      "hit-count high-water switched off for saving: it had created %u%% of "
-      "the queue\n    and only %llu of its %llu entries went on to find "
-      "anything.",
+      "High-water only inputs reached %u%% of the queue and only %llu of %llu "
+      "led to new\n    coverage, not saving any more of them "
+      "(AFL_STATE_ADMIT_PCT).",
       cap, afl->hw_only_paid, afl->hw_only_admits);
 
 }

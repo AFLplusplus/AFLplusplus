@@ -573,6 +573,7 @@ void write_stats_file(afl_state_t *afl, u32 t_bytes, double bitmap_cvg,
 
   if (unlikely(afl->state_mode || afl->time_accounting)) {
 
+    u64 session_ms = MAX((u64)1, cur_time - afl->start_time);
     u64 target_us = afl->target_exec_us;
     u64 target_cnt = afl->target_exec_cnt ? afl->target_exec_cnt : 1;
     u64 total_execs = afl->fsrv.total_execs ? afl->fsrv.total_execs : 1;
@@ -584,7 +585,7 @@ void write_stats_file(afl_state_t *afl, u32 t_bytes, double bitmap_cvg,
               "target_time_pct   : %0.02f%%\n"
               "us_per_exec_target: %0.02f\n"
               "us_per_exec_total : %0.02f\n",
-              target_us, (double)target_us * 100 / ((double)runtime_ms * 1000),
+              target_us, (double)target_us * 100 / ((double)session_ms * 1000),
               (double)target_us / (double)target_cnt,
               (double)runtime_ms * 1000 / (double)total_execs);
 
@@ -934,8 +935,8 @@ static void check_term_size(afl_state_t *afl) {
 
 }
 
-/* Two extra UI lines for state fuzzing mode (-J), appended below the grid.
-   Both are padded to a fixed width so a shrinking value leaves no ghosts. */
+/* Extra line for state fuzzing mode (-J) below the UI, padded to a fixed width
+   so that nothing is left over when it gets shorter. */
 
 static void show_state_lines(afl_state_t *afl) {
 
@@ -961,9 +962,9 @@ static void show_state_lines(afl_state_t *afl) {
 
   if (afl->time_accounting) {
 
-    u64 runtime_ms = afl->prev_run_time + get_cur_time() - afl->start_time + 1;
+    u64 session_ms = get_cur_time() - afl->start_time + 1;
     STATE_APPEND("tgt/tot %0.1f%%", (double)afl->target_exec_us * 100 /
-                                        ((double)runtime_ms * 1000));
+                                        ((double)session_ms * 1000));
 
   }
 
@@ -992,6 +993,22 @@ static void show_state_lines(afl_state_t *afl) {
    execve() calls, plus in several other circumstances. */
 
 void show_stats(afl_state_t *afl) {
+
+  if (unlikely(afl->edge_idle_timeout_ms && afl->queue_cycle &&
+               !afl->stop_soon)) {
+
+    /* A resumed run gets its own interval, even with an older last_edge_find.
+     */
+    u64 last = MAX(afl->start_time, afl->last_edge_time);
+    u64 now = get_cur_time();
+    if (now >= last && now - last >= afl->edge_idle_timeout_ms) {
+
+      afl->stopped_on_edge_timeout = true;
+      afl->stop_soon = 2;
+
+    }
+
+  }
 
   if (unlikely(afl->pizza_is_served)) {
 

@@ -2,24 +2,19 @@
    state_records - example target
    ------------------------------
 
-   A slot machine. The input is a record program, every record is one
-   operation on a fixed store of eight slots, and operations reach each other
-   through dst and src. It exists to demonstrate the format end to end, so it
-   contains two deliberate bugs that only a particular sequence of operations
-   reaches:
+   Every record is an operation on one of eight slots. There are two bugs that
+   need the right sequence of operations:
 
-     * DUP checks that the source slot still holds a pointer instead of
-       checking that it is open, so OPEN s / CLOSE s / DUP d,s reads freed
-       memory.
-     * COMMIT writes a terminator one past the end of its buffer when the
-       open slots hold exactly STATE_COMMIT_MAX bytes together.
+     * DUP checks the pointer of the source slot and not if it is open, so
+       OPEN s, CLOSE s, DUP d,s is a use-after-free.
+     * COMMIT writes one byte behind its buffer if the open slots contain
+   exactly STATE_COMMIT_MAX bytes in total.
 
-   Both are memory errors, so build with AFL_USE_ASAN=1 to see them:
+   Compile with ASAN to see them:
 
      AFL_USE_ASAN=1 afl-clang-fast -O0 -g -o example_harness example_harness.c
 
-   Without an instrumenting compiler this builds with any C compiler and
-   reads one input from argv[1] or stdin.
+   With a normal compiler the input is read from argv[1] or stdin.
  */
 
 #include <stdio.h>
@@ -52,9 +47,7 @@ static slot_t                 slots[STATE_REC_SLOTS];
 static volatile unsigned long digest;
 static volatile unsigned      commits;
 
-/* The buffer is released but the slot keeps the pointer and the length, so
-   that reopening the slot knows how big it used to be. Everything that reads
-   a slot is supposed to check the open flag first. */
+/* The pointer and length are not reset, always check the open flag first. */
 
 static void slot_release(slot_t *slot) {
 
@@ -105,7 +98,7 @@ static void do_open(const state_rec_t *rec) {
 
   slot_set(dst, rec->payload, rec->len);
 
-  /* flag bit 0 zeroes the slot instead of taking the payload */
+  /* flag bit 0: zero the slot */
   if ((rec->flags & 1) && dst->data) { memset(dst->data, 0, dst->len); }
 
 }
@@ -118,8 +111,7 @@ static void do_write(const state_rec_t *rec) {
 
   if (!dst->open || !src->open) { return; }
 
-  /* flag bit 1 appends the source, otherwise the source replaces the
-     destination */
+  /* flag bit 1: append instead of replace */
   if (!(rec->flags & 2)) {
 
     slot_set(dst, src->data, src->len);
@@ -171,8 +163,7 @@ static void do_read(const state_rec_t *rec) {
 
 }
 
-/* The pointer is checked instead of the open flag, so a slot that CLOSE
-   already freed is read here. */
+/* BUG: does not check the open flag, use-after-free after a CLOSE */
 
 static void do_dup(const state_rec_t *rec) {
 
@@ -194,9 +185,6 @@ static void do_close(const state_rec_t *rec) {
   slot_release(dst);
 
 }
-
-/* The only operation whose behaviour depends on the state reached rather
-   than on its own fields. */
 
 static void do_commit(void) {
 
@@ -230,8 +218,7 @@ static void do_commit(void) {
 
   }
 
-  /* one past the end when the open slots hold exactly STATE_COMMIT_MAX
-     bytes */
+  /* BUG: off-by-one if total is STATE_COMMIT_MAX */
   buf[total] = 0;
 
   for (i = 0; i < total; ++i) {
@@ -245,9 +232,8 @@ static void do_commit(void) {
 
 }
 
-/* AFL_POOL_FORK_PROBE=<k> replays k operations, then times fork plus reap
-   against the dirty footprint that k operations built. The reap is inside the
-   timed loop because that is what a pool hit actually pays. */
+/* AFL_POOL_FORK_PROBE=<k>: measure the time for fork + wait after k operations,
+   see utils/pool_probe. */
 
 static unsigned long pool_probe_rss_kb(void) {
 

@@ -24,13 +24,11 @@ and add `AFL_CUSTOM_MUTATOR_ONLY=1` if you only want to use the custom mutator.
 
 Multiple custom mutators can be used by separating their paths with `:` in the environment variable.
 
-### A template for reporting operation counts
+### Reporting the number of operations
 
-In `./describe_state_template` you find a starting point for telling afl-fuzz
-how much work an input performs, for targets that replay a program of protocol
-operations. Fill in one function and `-Jd`'s shelf stops using file size as a
-proxy for work done. Its defaults already match a common
-record framing, so for some harnesses it needs no edit at all.
+In `./describe_state_template` you find a template that tells afl-fuzz how many
+operations an input performs. This is for stateful targets and used by the
+deep-input shelf (`-Jd`).
 
 ### The AFL++ grammar agnostic grammar mutator
 
@@ -54,8 +52,6 @@ git submodule update --init
 Read the README in the [Grammar-Mutator] repository on how to use it.
 
 [Grammar-Mutator]: https://github.com/AFLplusplus/Grammar-Mutator
-
-Note that this custom mutator is not very good though!
 
 ### afl-compiler-fuzzer
 

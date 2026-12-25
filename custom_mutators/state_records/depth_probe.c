@@ -2,28 +2,15 @@
    state_records - depth probe
    ---------------------------
 
-   Reports how far into the example harness's state machine one input reaches,
-   for the equal-work depth comparison of SNAPSHOT-PLAN.md Task 3 step 8.
+   Shows how deep inputs get in example_harness.c. The depth is the number of
+   different things (see the DP_BIT_* list below) that happened while running
+   the input.
 
-   Depth is the popcount of a fixed 24 bit situation vector, recorded over the
-   whole replay rather than at the end: an end-of-run digest of the open slots
-   caps at 8 and cannot separate an input that only opened slots from one that
-   reached the two bug preconditions. Bit assignments are listed at
-   SITUATION_BITS below and never change, so numbers from different runs are
-   comparable.
-
-   The replay follows example_harness.c operation for operation, with two
-   deliberate departures so that the probe itself has no undefined behaviour:
-   a closed slot keeps its buffer instead of freeing it, and the commit
-   terminator is written into a buffer with room for it. Both bugs are
-   therefore recorded as situations reached rather than performed, and the
-   state the rest of the program sees is the same one the harness sees.
-
-   Built uninstrumented with plain cc, and forks once per input, so that a
-   crashing or looping input costs one input rather than the whole sample.
+   Does the same as example_harness.c but without the two bugs, they are just
+   recorded as bit 18 and 23.
 
    usage: depth_probe file [file ...]
-   output: one line per file - <path> ops=<n> depth=<popcount> bits=<hex>
+   output: <path> ops=<n> depth=<number of bits> bits=<hex>
  */
 
 #include <signal.h>
@@ -41,20 +28,16 @@
 #define DP_SLOT_MAX 4096
 #define DP_TIMEOUT 5
 
-/* SITUATION_BITS
-
-     0-7    slot i was opened at least once
-     8-15   slot i was closed while open at least once
-     16     an append write succeeded
-     17     a replace write succeeded
-     18     dup read a slot that close had already released
-     19     a read digested at least one byte
-     20     a commit landed
-     21     three or more commits landed
-     22     the open slots held 32 bytes or more at some point
-     23     the open slots held exactly the commit limit, so the terminator
-            went one past the end
- */
+/* 0-7    slot i was opened
+   8-15   slot i was closed
+   16     WRITE with append
+   17     WRITE with replace
+   18     DUP of a closed slot
+   19     READ of at least one byte
+   20     COMMIT
+   21     three or more COMMITs
+   22     32 bytes or more in the open slots
+   23     COMMIT with exactly DP_COMMIT_MAX bytes in the open slots */
 
 #define DP_BIT_OPEN(i) (1u << (i))
 #define DP_BIT_CLOSED(i) (1u << (8 + (i)))

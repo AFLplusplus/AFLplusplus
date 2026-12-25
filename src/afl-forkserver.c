@@ -63,6 +63,9 @@
 
   #include <linux/futex.h>
   #include <sys/syscall.h>
+  #if !defined(__NR_futex) && defined(__NR_futex_time64)
+    #define __NR_futex __NR_futex_time64
+  #endif
   #ifdef USEMMAP
     #include <sys/mman.h>
   #else
@@ -73,6 +76,14 @@ static inline long sys_futex(void *uaddr, int op, int val,
                              const struct timespec *timeout, void *uaddr2,
                              int val3) {
 
+  #ifdef __NR_futex_time64
+  if (sizeof(timeout->tv_sec) > sizeof(long)) {
+
+    return syscall(__NR_futex_time64, uaddr, op, val, timeout, uaddr2, val3);
+
+  }
+
+  #endif
   return syscall(__NR_futex, uaddr, op, val, timeout, uaddr2, val3);
 
 }

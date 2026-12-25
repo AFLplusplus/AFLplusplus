@@ -1,7 +1,4 @@
-/* Deliberately broken example for the round-trip oracle. The loader has a
-   length limit the saver does not, so save -> load -> save loses bytes, and
-   it accepts type values the saver would never write. The oracle must abort
-   (SIGABRT, exit 134 under a shell). */
+/* The loader has a length limit that the saver does not have. */
 
 #include <stdio.h>
 #include <string.h>
@@ -31,9 +28,6 @@ static long save(const record_t *obj, unsigned char *out, size_t cap) {
   return (long)len + 2;
 
 }
-
-/* The defect: a limit the saver does not share, routed through volatile so
-   no optimisation level can fold it away. */
 
 static int load(const unsigned char *in, size_t len, record_t *out) {
 
@@ -66,3 +60,4 @@ int main(void) {
   return 0;
 
 }
+

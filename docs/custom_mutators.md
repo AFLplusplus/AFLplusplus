@@ -224,64 +224,30 @@ def deinit():  # optional for Python
 
 - `describe_state` (optional):
 
-    Report how much work an input *does*. Called once per queue entry, at
-    calibration time, with the entry's bytes. Fill in `ops` with the number of
-    operations the input performs and return 1, or return 0 to say nothing
-    about this input. Only useful for a mutator that understands the input
-    format.
+    Report how many operations an input performs. This is called when a queue
+    entry is calibrated and again after it was trimmed. Set `ops` and return 1, or
+    return 0 if this is not known. `state_id` is currently not used.
 
-    AFL++ uses `ops` as the achievement axis of the deep-input shelf (`-Jd`,
-    see [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md)), where it
-    would otherwise fall back to the input length - so an input that performs
-    more operations is no longer judged as merely longer and slower. It is also
-    reported as `plugin_ops_avg` and `plugin_ops_max` in `fuzzer_stats`.
+    The deep-input shelf (`-Jd`, see
+    [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md)) uses this number,
+    and it is shown as `plugin_ops_avg` and `plugin_ops_max` in `fuzzer_stats`.
 
-    Supplying it was measured **not** to change depth on its own: a validated
-    mutator for a libssh harness, agreeing with the harness's own count on
-    120 of 120 inputs, left every length and depth metric unchanged. Implement
-    it because the number downstream is then right, not because it buys depth.
-
-    `state_id` is still in the signature so that mutators built against the
-    older API keep working, and is **ignored** - the channels that consumed a
-    state id were measured to cost without paying and were removed.
-
-    **Validate any such parser against the harness.** A parser that disagrees
-    is worse than none, because every scheduling decision downstream then rests
-    on an unchecked number.
-
-    `custom_mutators/state_records/state_records.c` implements this over its
-    record format, and `custom_mutators/describe_state_template/` is a
-    describe-only starting point for a marker-framed format.
+    Compare the number with what your harness really executes, a wrong one is worse
+    than none. For a template see `custom_mutators/describe_state_template/`.
 
 - `describe_state_ops` (optional):
 
-    Report where each operation of this input *starts*, so that AFL++ can say
-    "this new input shares your first k operations, which end at byte b".
-    Called with the entry's bytes; write ascending byte offsets into `offsets`,
-    `offsets[i]` being the first byte of operation `i`, and return the total
-    number of operations in `buf`.
+    Report where each operation of an input starts: `offsets[i]` is the offset of
+    operation `i`, and `offsets[n]` is the end of the last one if there is room for
+    it. Write at most `max_ops` entries but always return the total number of
+    operations, or 0 if this is not known.
 
-    Write one extra entry, `offsets[n]` = one past the last byte of the last
-    operation, whenever there is room for it (`n + 1 <= max_ops`), so that the
-    caller knows how long the whole program is and not only where the last
-    operation begins. Write at most `max_ops` entries but **return the true
-    total either way**: that is how the caller tells a truncated answer from a
-    complete one. Return 0 to say nothing about this input.
+    This is used by `-Jb` to measure the first half of an input. Do not implement
+    it if an input cannot be cut after an operation, e.g. because of a checksum or
+    a total length at the start.
 
-    This is a separate symbol rather than an extra parameter on
-    `describe_state` on purpose. Mutators are `dlopen`ed and the API is
-    versioned by which symbols are present, so widening an existing signature
-    would make every mutator built against the old one read garbage.
-
-    Only implement it for a format whose operations have byte boundaries. A
-    format where an operation is not a contiguous byte range - anything with a
-    trailing checksum over the whole input, or a length prefix that has to be
-    rewritten - has no honest answer here and should leave the symbol out
-    rather than return approximate offsets.
-
-    `custom_mutators/state_records/state_records.c` implements this over its
-    record format, where a record is a contiguous byte range and the boundaries
-    are exactly what its decoder already recovers.
+    `custom_mutators/state_records/state_records.c` is an example for both
+    functions.
 
 Note that there are also three functions for trimming as described in the next
 section.
@@ -444,15 +410,9 @@ afl-fuzz /path/to/program
 See [example.c](../custom_mutators/examples/example.c) and
 [example.py](../custom_mutators/examples/example.py).
 
-For a stateful target, where an input is better understood as a list of
-operations than as a byte string, see
-[state_records](../custom_mutators/state_records/README.md). It ships a wire
-format, a mutator that works at record granularity, a record-granular trimmer
-via `afl_custom_trim`, splicing that only cuts between records, and a harness
-template. Its README also documents the two framing rules it exists to obey -
-never put a length or item count at the front of the input, and never let a
-bare length field be the only record separator - both of which are measured,
-not stylistic. See [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md).
+For stateful targets see
+[state_records](../custom_mutators/state_records/README.md). It mutates a list of
+operations and comes with a record format and an example harness.
 
 ## 5) Other Resources
 

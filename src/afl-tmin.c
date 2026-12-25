@@ -297,7 +297,7 @@ static void at_exit_handler(void) {
   }
 
   afl_fsrv_killall();
-  if (remove_out_file) unlink(out_file);
+  if (remove_out_file && out_file) unlink(out_file);
 
   if (afl) {
 
@@ -1598,9 +1598,13 @@ int main(int argc, char **argv_orig, char **envp) {
 
   ACTF("Writing output to '%s'...", output_file);
 
-  unlink(out_file);
-  if (out_file) { ck_free(out_file); }
-  out_file = NULL;
+  if (out_file) {
+
+    unlink(out_file);
+    ck_free(out_file);
+    out_file = NULL;
+
+  }
 
   close(write_to_file(output_file, in_data, in_len));
 

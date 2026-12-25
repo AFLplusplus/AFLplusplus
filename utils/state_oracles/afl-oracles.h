@@ -1,6 +1,6 @@
 /*
-   american fuzzy lop++ - optional oracle helpers
-   ----------------------------------------------
+   american fuzzy lop++ - bug detection helpers for harnesses
+   ----------------------------------------------------------
 
    Written by Marc Heuse <mh@mh-sec.de>
 
@@ -14,17 +14,9 @@
 
    SPDX-License-Identifier: Apache-2.0
 
-   Two oracles a harness can opt into. Neither needs AFL++ to be present, and
-   neither does anything unless the harness calls it: this header is plain
-   C99 and links against nothing.
-
-     AFL_ORACLE_ROUNDTRIP()  save -> load -> save must produce identical
-                             bytes, and the loader must refuse bytes the
-                             saver would never write.
-
-     afl_exact_alloc()       a buffer whose last byte sits immediately in
-                             front of a PROT_NONE page, so a one-byte
-                             overrun faults instead of landing in slack.
+     AFL_ORACLE_ROUNDTRIP()  save, load and save again must give the same
+                             result
+     afl_exact_alloc()       buffer that ends at a guard page
 
    See README.md.
 
@@ -45,9 +37,6 @@ extern "C" {
 
 #endif
 
-/* A failing oracle aborts, so the failure is a crash the fuzzer saves and a
-   stack the developer can read, not a message nobody looks at. */
-
 static inline void afl_oracle_fail(const char *what) {
 
   fprintf(stderr, "AFL ORACLE FAILED: %s\n", what);
@@ -56,8 +45,6 @@ static inline void afl_oracle_fail(const char *what) {
 
 }
 
-/* ---- exact-size buffers ---- */
-
 static inline size_t afl_exact_page(void) {
 
   long page = sysconf(_SC_PAGESIZE);
@@ -65,14 +52,8 @@ static inline size_t afl_exact_page(void) {
 
 }
 
-/* Allocate exactly n usable bytes. The returned pointer is placed so that
-   byte n is the first byte of a PROT_NONE guard page. Only the requested n
-   bytes may be touched; a read or write one past the end faults.
-
-   The result is aligned for byte buffers, not for arbitrary types: n is
-   subtracted from a page boundary, so the alignment of the returned pointer
-   is the alignment of n. Use it for the byte buffers that overflows actually
-   land in. Returns NULL on failure. */
+/* Allocate n bytes directly in front of a PROT_NONE page. Returns NULL on
+   failure. The pointer is only aligned if n is. */
 
 static inline void *afl_exact_alloc(size_t n) {
 
@@ -111,27 +92,12 @@ static inline void afl_exact_free(void *p, size_t n) {
 
 }
 
-/* ---- round-trip oracle ---- */
-
 #ifndef AFL_ORACLE_BUF_MAX
   #define AFL_ORACLE_BUF_MAX 65536
 #endif
 
-/* Contract the two callables must satisfy:
-
-     long save(const OBJ *obj, unsigned char *out, size_t cap);
-          bytes written, or a negative value if this object cannot be saved
-
-     int  load(const unsigned char *in, size_t len, OBJ *out);
-          0 on success, non-zero to refuse the input
-
-   mangle turns a valid encoding into something the saver would never emit:
-
-     size_t mangle(unsigned char *buf, size_t len);
-          new length, or 0 to skip the refusal half
-
-   AFL_ORACLE_MANGLE_FLIP is a format-agnostic default; a format with its own
-   idea of "impossible" should supply its own. */
+/* mangle() changes saved data to something that load() must not accept. Returns
+   the new length, or 0 to skip this check. */
 
 typedef size_t (*afl_oracle_mangle_t)(unsigned char *buf, size_t len);
 
@@ -154,9 +120,10 @@ static inline size_t afl_oracle_mangle_none(unsigned char *buf, size_t len) {
 #define AFL_ORACLE_MANGLE_FLIP afl_oracle_mangle_flip
 #define AFL_ORACLE_MANGLE_NONE afl_oracle_mangle_none
 
-/* Both halves matter. The first catches a serialiser that loses information;
-   the second is the one that finds parser/serialiser disagreements, where the
-   loader accepts encodings the saver can never produce. */
+/* long save(const OBJ *obj, unsigned char *out, size_t cap);
+     number of bytes written, negative if the object can not be saved
+   int load(const unsigned char *in, size_t len, OBJ *out);
+     0 on success, anything else if the input is invalid */
 
 #define AFL_ORACLE_ROUNDTRIP(save, load, obj_in, obj_tmp, mangle)              \
   do {                                                                         \

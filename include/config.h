@@ -582,43 +582,37 @@ We add 4 byte for one u32 length field. */
    (see MAP_SIZE_ALLOCSHADOW_BYTES). */
 #define MAP_SIZE_ALLOCRECORDS 4096
 
-/* State fuzzing mode (-J). Internal constants of the mode are in afl-fuzz.h;
-   only the knobs worth changing are here. */
+/* State fuzzing mode (-J): maximum number of operations per input */
 
 #define POOL_MAX_OPS 1024U
 
-/* Executions sampled by the cost benchmark (-Jb) to time a full fork ... */
-#define STATE_BENCH_FORK_RUNS 200U
+/* Number of executions for the cost benchmark (-Jb): fork + run, and full
+   process start */
 
-/* ... and to time target setup alone */
+#define STATE_BENCH_FORK_RUNS 200U
 #define STATE_BENCH_SETUP_RUNS 20U
 
-/* Percent of the queue a save channel is allowed to have created on its own.
-   Past this the channel is resolving finer than it can pay for. */
-#define STATE_ADMIT_PCT 25U
+/* High-water channel (-Jm): minimum hit count, and minimum growth in percent
+   over the previous maximum, to save an input */
 
-/* Hit count a slot must reach, and the growth over its own high-water mark it
-   must show, before the high-water channel (-Jm) credits it */
 #define HW_MIN_COUNT 8U
 #define HW_GROWTH_PCT 25U
 
-/* Queue entries needed before the share above means anything */
+/* Stop saving high-water inputs when they make up more than this percentage
+   of the queue. Only checked once the queue has STATE_ADMIT_MIN_ITEMS. */
+
+#define STATE_ADMIT_PCT 25U
 #define STATE_ADMIT_MIN_ITEMS 200U
 
-/* Percent of channel-only entries that must have gone on to mother a coverage
-   find for the channel to be considered worth its cost. Above this the bound
-   leaves the channel alone however much of the queue it owns: a channel that
-   is producing finds is not too fine, it is expensive and working. */
-#define STATE_YIELD_PCT 10U
+/* ... unless this percentage of them led to new coverage. Only checked once
+   there are STATE_YIELD_MIN_SAMPLE of them. */
 
-/* Channel-only entries needed before that share means anything */
+#define STATE_YIELD_PCT 10U
 #define STATE_YIELD_MIN_SAMPLE 50U
 
-/* Target-side hang watchdog (-J w). Turns a target that hangs where the
-   fuzzer timeout never fires into a SIGABRT that reproduces standalone.
-   Off by default: arming and disarming the timer costs a branch on the
-   persistent-mode hot path even when the watchdog is never used. Enabling
-   this requires recompiling both afl-fuzz and the target. */
+/* Uncomment for the watchdog in the target (-Jw), which turns a hang into a
+   SIGABRT. Costs a bit of speed in persistent mode. afl-fuzz and the target
+   must be recompiled. */
 
 // #define AFL_TARGET_WATCHDOG
 

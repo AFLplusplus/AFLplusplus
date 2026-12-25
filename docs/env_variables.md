@@ -609,18 +609,30 @@ There are a few specific features that are only available in GCC_PLUGIN mode.
 The following environment variables are for a compiled AFL++ target.
 
   - Setting `AFL_DUMP_MAP_SIZE` when executing the target directly will
-    dump the map size of the target and exit. On a target built with
-    `AFL_LLVM_IJON=1` that size includes the IJON areas, so the breakdown
-    (`total = coverage + ijon + ijon max`) is written to stderr as well while
-    stdout keeps the single number - see [IJON.md](IJON.md).
+    dump the map size of the target and exit. For a target compiled with IJON the
+    sizes of the individual parts are also printed to stderr, see
+    [IJON.md](IJON.md#map-size-and-coverage).
 
-  - Setting `AFL_LLVM_IJON_STATE_MAX=N` at compile time, together with
-    `AFL_LLVM_IJON=1`, changes what `IJON_STATE()` does: instead of folding the
-    state into the edge index it gives each of the `N + 1` declared states its
-    own copy of the coverage map, so the map becomes `cov_size * (N + 1)` and
-    region 0 stays identical to a plain build's. A state id must be a position
-    in the protocol's progress, never a configuration or a slot mask, and a
-    value above `N` aborts the run - see [IJON.md](IJON.md).
+  - Setting `AFL_LLVM_IJON_STATE_MAX=N` during compilation (together with
+    `AFL_LLVM_IJON=1`) uses a separate copy of the coverage map for each
+    `IJON_STATE()` from 0 to `N`. Set this for all files. Requires
+    afl-clang-fast. See [IJON.md](IJON.md#afl_llvm_ijon_state_maxn).
+
+  - Setting `AFL_LLVM_AUTOSTATE=1` during compilation finds the state variables
+    of the target automatically and uses their values for the coverage, like
+    `IJON_STATE()`. Requires afl-clang-fast. See
+    [IJON.md](IJON.md#automatic-state-detection). Options:
+      - `AFL_AUTOSTATE_SCOPE` is a comma separated list of strings, only source
+        files that have one of them in their path are searched. Recommended for
+        larger targets.
+      - `AFL_AUTOSTATE_MIN_CONSTS` is the minimum number of different constants a
+        variable is compared to. Default is 3, minimum is 2.
+      - `AFL_AUTOSTATE_MIN_STORES` is the minimum number of different constants
+        that are written to a variable. Default is 0. This is not counted for
+        bitfields, so if you set this no bitfield is used.
+      - `AFL_AUTOSTATE_MAX_WIDTH` is the maximum size of a variable in bits.
+        Default is 32.
+      - `AFL_AUTOSTATE_VERBOSE` prints all variables that were found.
 
   - Setting `AFL_OLD_FORKSERVER` will use the old AFL vanilla forkserver.
     This makes only sense when you
@@ -775,6 +787,11 @@ checks or alter some of the more exotic semantics of the tool:
     within a specified period of time (in seconds). May be convenient for some
     types of automated jobs.
 
+  - `AFL_EXIT_ON_NO_NEW_EDGES` stops afl-fuzz after the specified number of
+    seconds without a new coverage edge. The timer starts when fuzzing starts
+    or resumes. Each new edge found restarts it. Set it to 0 or leave it unset
+    to disable the timer.
+
   - `AFL_EXIT_WHEN_DONE` causes afl-fuzz to terminate when all existing paths
     have been fuzzed and there were no new finds for a while. This is basically
     when the fuzzing state says `state: finished`
@@ -891,7 +908,8 @@ checks or alter some of the more exotic semantics of the tool:
   - `AFL_NO_SNAPSHOT` will advise afl-fuzz not to use the snapshot feature if
     the snapshot lkm is loaded.
 
-  - `AFL_NO_FASTRESUME` will not try to read or write a fast resume file.
+  - `AFL_NO_FASTRESUME` will not try to read or write a fast resume file. The
+    fast resume file is also not used with `-J`.
 
   - `AFL_FORCE_FASTRESUME` on the other hand will load the fast resume file
     (if it exists) even if the target binary was changed. Note that the
@@ -980,84 +998,42 @@ checks or alter some of the more exotic semantics of the tool:
     between fuzzing instances synchronization. Default sync time is 20 minutes,
     note that time is halved for -M main nodes.
 
-  - The following settings belong to state fuzzing mode, which is enabled with
-    `-J`. See [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md) for
-    the full picture. `AFL_TIME_ACCOUNTING` works without `-J`, by design.
+  - `AFL_TIME_ACCOUNTING` measures how much time is spent in the target. This is
+    shown as `target_time_pct` in `fuzzer_stats` and `tgt/tot` in the UI. It does
+    not include the calibration of the seeds, and starts at 0 when resuming.
 
-  - `AFL_TIME_ACCOUNTING` makes `afl-fuzz` measure how much of the wall clock
-    is spent inside the target and how much is spent everywhere else, and
-    report it as `target_time_pct` in `fuzzer_stats` and as `tgt/tot` in the
-    UI. Costs two clock reads per execution. It is independent of `-J`: set
-    this variable to get it, with or without state fuzzing mode.
+  - `AFL_HW_MIN_COUNT` and `AFL_HW_GROWTH_PCT` are for the state fuzzing mode
+    `-Jm` (see [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md)). An
+    input is saved if an edge has at least this hit count (default 8) and it is
+    this percentage higher than the previous maximum (default 25).
 
-  - `AFL_HW_MIN_COUNT` is the raw hit count a map slot has to reach before the
-    high-water channel (`-Jm`) will credit it, and `AFL_HW_GROWTH_PCT` is the
-    growth over the slot's recorded mark that a credit has to show. Defaults 8
-    and 25. Both were measured against 4 and 10 on every state measure and
-    nothing moved, so the defaults are fine.
+  - `AFL_STATE_ADMIT_PCT` is the maximum percentage of the queue that may be saved
+    because of `-Jm` only. If there are more, no further ones are saved. Default is
+    25, 0 disables the limit.
 
-  - `AFL_STATE_ADMIT_PCT` is the largest share of the queue, in percent, that a
-    save channel may create on its own. Default 25, and 0 turns the bound off.
-    Past the share the channel stops saving inputs; it keeps recording and
-    reporting. Measured on a synthetic target whose state digest kept eight
-    steps of history: 15,712 queue entries without the bound against 317 with
-    it, same target, same time.
+  - `AFL_STATE_YIELD_PCT` is the exception to this: if at least this percentage of
+    these queue entries led to new coverage then the limit is ignored. Default is
+    10, 0 disables the exception.
 
-    Note what this does *not* do: it does not try a coarser resolution first.
-    That was measured and it was the worst of the three options - a folded map
-    still admitted entries that never found anything, and dropped the share of
-    the corpus reaching the target's deep states from 40% to 16%, i.e. below
-    never having enabled the signal at all. Fine-and-expensive and off are both
-    defensible; half-resolution is not.
+  - `AFL_IJON_ADMIT_PCT` is the maximum percentage of the queue that may be saved
+    because of `IJON_SET()` and `IJON_INC()` only. If there are more, no further
+    ones are saved. Default is 0, which is no limit. Compare `ijon_only_saves` and
+    `ijon_only_paid` in `fuzzer_stats` to see if you need this.
 
-  - `AFL_STATE_YIELD_PCT` is the escape hatch from that bound: if at least this
-    percentage of the entries a channel created went on to mother a find of
-    their own, it keeps saving inputs however much of the queue it owns, because
-    a channel that is producing finds is not too fine - it is expensive and
-    working. Default 10. `hw_only_saves` and `hw_only_paid` in `fuzzer_stats`
-    are the two numbers this compares for `-Jm`, and they are worth looking at
-    directly.
+  - `AFL_IJON_REPLAY_INTERVAL` sets how often a stored `IJON_MAX`/`IJON_MIN` input
+    is fuzzed instead of a queue entry. The default is 16, which is every 16th
+    time. Set it to a lower value if a maximum does not increase, 0 disables
+    this.
 
-  - `AFL_IJON_ADMIT_PCT` is the same kind of bound for the *other* IJON channel,
-    and it is needed because `AFL_STATE_ADMIT_PCT` above cannot reach it:
-    `IJON_SET()` and `IJON_INC()` write into an area that sits inside the
-    coverage bitmap on purpose, so such a write is an ordinary coverage find on
-    the ordinary save path. Once the queue holds at least 200 entries and
-    novelty that is *only* such a write has created more than this percentage of
-    them, it stops saving inputs; the channel keeps writing into the map and
-    keeps being reported. Default 0, no bound - a coverage find that is dropped
-    is dropped for good, so this stays opt-in. `ijon_only_saves` and
-    `ijon_only_paid` in `fuzzer_stats` are the numbers to judge it by. There is
-    deliberately no yield licence like `AFL_STATE_YIELD_PCT` here.
+  - `AFL_IJON_HISTORY_LIMIT` is the maximum number of `finding_*.dat` files in
+    `<out>/ijon_max/`, which are written whenever an `IJON_MAX`/`IJON_MIN` value
+    improves. When the limit is reached the oldest one is overwritten. Default is
+    0, no files are written. This has no effect on the fuzzing.
 
-  - `AFL_IJON_REPLAY_INTERVAL` is how many scheduling turns pass between two
-    replays of the stored `IJON_MAX`/`IJON_MIN` inputs. Default 16, so the max
-    channel gets one turn in sixteen; 1 gives it every turn, 0 switches replay
-    off. Raise it when an `IJON_MAX` objective is not being pursued - measured on
-    a QUIC harness, arms *without* the annotation grew the annotated quantity 20
-    to 50 times better, because the queue growth from `IJON_SET` in the same
-    harness diluted every entry's energy. See [IJON.md](IJON.md).
-
-  - `AFL_IJON_HISTORY_LIMIT` sets the size of the rolling `finding_*.dat`
-    history in `<out>/ijon_max/`, which records every improvement of any IJON max
-    slot. Default 0, no history. It is a file budget only: it changes nothing
-    about what is saved, scheduled or replayed. A value below the number of live
-    IJON variables warns once and keeps running - the ring then wraps within one
-    round of variables, so one variable's newest finding can evict another's. The
-    count cannot be validated at startup because a slot only becomes live the
-    first time its `IJON_MAX` is reached, so it grows during the run.
-
-  - `AFL_WATCHDOG_MS` is read by the *target*. When set, the AFL++ runtime
-    arms a timer at the start of every execution and calls `abort()` if the
-    execution outlives it, so a spinning target becomes a crash that reproduces
-    standalone instead of a hang nobody notices. `-Jw` sets it to
-    `max(1000, 2 x exec timeout)` if you have not. Keep it above the fuzzer's
-    own timeout: below it, merely-slow executions turn into fabricated
-    crashes. The whole feature is compiled out by default because arming and
-    disarming the timer costs a branch on the persistent-mode hot path;
-    uncomment `AFL_TARGET_WATCHDOG` in `include/config.h` and rebuild both
-    `afl-fuzz` and the target to get it. Without that, `-Jw` warns and does
-    nothing.
+  - `AFL_WATCHDOG_MS` is used by the target. If an execution takes longer than
+    this the target calls `abort()`. `-Jw` sets this automatically to twice the
+    exec or hang timeout, whichever is larger. This needs `AFL_TARGET_WATCHDOG` in
+    `include/config.h` and AFL++ and the target recompiled.
 
   - `AFL_NO_SYNC` disables any syncing whatsoever and takes priority on all
     other syncing parameters, including a sync forced with `SIGUSR2`.

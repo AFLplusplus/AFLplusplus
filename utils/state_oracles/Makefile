@@ -19,9 +19,7 @@ CC       ?= cc
 CFLAGS   ?= -O2 -g -Wall -Wextra
 LDFLAGS  ?=
 
-# The self-tests are built at -O0 with -fno-builtin on purpose: a leak
-# self-test once reported "clean" at -O1 because the compiler deleted the
-# leak. A detector never seen to fire is not known to work.
+# -O0 and -fno-builtin so that the compiler does not remove the bugs
 TEST_CFLAGS = -O0 -g -fno-builtin -Wall -Wextra
 
 TESTS = tests/roundtrip_good tests/roundtrip_bad \

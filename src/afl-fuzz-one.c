@@ -632,6 +632,14 @@ u8 fuzz_one(afl_state_t *afl) {
     u8 res = trim_case(afl, afl->queue_cur, in_buf);
     orig_in = in_buf = queue_testcase_get(afl, afl->queue_cur);
 
+    run_afl_custom_describe_state(afl, afl->queue_cur, in_buf,
+                                  afl->queue_cur->len);
+    if (unlikely(afl->state_mode)) {
+
+      state_update_shelf_cell(afl, afl->queue_cur);
+
+    }
+
     if (unlikely(res == FSRV_RUN_ERROR)) {
 
       FATAL("Unable to execute target application");

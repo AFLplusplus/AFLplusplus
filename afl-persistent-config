@@ -110,29 +110,43 @@ if [[ "$PLATFORM" = "Linux" ]] ; then
 
   echo "Checks passed."
 
-  test -d /etc/sysctl.d || echo Error: /etc/sysctl.d directory not found, cannot install shmem config
-  test -d /etc/sysctl.d -a '!' -e /etc/sysctl.d/99-fuzzing.conf && {
+  if test -d /etc/sysctl.d; then
     echo "Installing /etc/sysctl.d/99-fuzzing.conf"
     cat << EOF > /etc/sysctl.d/99-fuzzing.conf
 kernel.core_uses_pid=0
 kernel.core_pattern=core
 kernel.randomize_va_space=0
-kernel.sched_child_runs_first=1
-kernel.sched_autogroup_enabled=1
-kernel.sched_migration_cost_ns=50000000
-kernel.sched_latency_ns=250000000
+-kernel.sched_child_runs_first=1
+-kernel.sched_autogroup_enabled=1
+-kernel.sched_migration_cost_ns=50000000
+-kernel.sched_latency_ns=250000000
 vm.swappiness=10
+-kernel.numa_balancing=0
+-kernel.split_lock_mitigate=0
 EOF
-  }
+  else
+    echo Error: /etc/sysctl.d directory not found, cannot install sysctl config
+  fi
+
+  BOOT_OPTIONS="ibpb=off ibrs=off kpti=off l1tf=off spec_rstack_overflow=off mds=off nokaslr no_stf_barrier noibpb noibrs pcid nopti nospec_store_bypass_disable nospectre_v1 nospectre_v2 pcid=on pti=off spec_store_bypass_disable=off spectre_v2=off stf_barrier=off srbds=off noexec=off noexec32=off tsx=on tsx_async_abort=off mitigations=off audit=0 hardened_usercopy=off ssbd=force-off init_on_alloc=0 init_on_free=0 randomize_kstack_offset=off split_lock_detect=off"
+  GRUB_CHANGED=
 
   grub_try_disable_mitigation () {
     KEY="$1"
-    if ! grep -E "^$KEY=" /etc/default/grub | grep -E -q 'noibrs pcid nopti'; then
-      echo "Configuring performance boot options"
-      LINE=`grep -E "^$KEY=" /etc/default/grub | sed "s/^$KEY=//" | tr -d '"'`
-      OPTIONS="$LINE ibpb=off ibrs=off kpti=off l1tf=off spec_rstack_overflow=off mds=off nokaslr no_stf_barrier noibpb noibrs pcid nopti nospec_store_bypass_disable nospectre_v1 nospectre_v2 pcid=on pti=off spec_store_bypass_disable=off spectre_v2=off stf_barrier=off srbds=off noexec=off noexec32=off tsx=on tsx=on tsx_async_abort=off mitigations=off audit=0 hardened_usercopy=off ssbd=force-off"
+    grep -E -q "^$KEY=" /etc/default/grub || return
+    LINE=`grep -E "^$KEY=" /etc/default/grub | tail -n 1 | sed "s/^$KEY=//" | tr -d "\"'"`
+    OPTIONS="$LINE"
+    for OPT in $BOOT_OPTIONS; do
+      case " $OPTIONS " in
+        *" $OPT "*) ;;
+        *) OPTIONS="$OPTIONS $OPT" ;;
+      esac
+    done
+    OPTIONS="${OPTIONS# }"
+    if [[ "$OPTIONS" != "$LINE" ]]; then
       echo Setting boot options in /etc/default/grub to $KEY=\"$OPTIONS\"
       sed -i "s|^$KEY=.*|$KEY=\"$OPTIONS\"|" /etc/default/grub
+      GRUB_CHANGED=1
     fi
   }
 
@@ -143,6 +157,25 @@ EOF
     grub_try_disable_mitigation "GRUB_CMDLINE_LINUX"
   else
     echo "Error: /etc/default/grub with GRUB_CMDLINE_LINUX is not present, cannot set boot options"
+  fi
+
+  if [[ -n "$GRUB_CHANGED" ]]; then
+    echo "Updating the grub configuration"
+    if command -v update-grub >/dev/null 2>&1; then
+      update-grub
+    elif command -v grub2-mkconfig >/dev/null 2>&1 && [[ -e /boot/grub2/grub.cfg ]]; then
+      if grub2-mkconfig --help 2>&1 | grep -q update-bls-cmdline; then
+        grub2-mkconfig --update-bls-cmdline -o /boot/grub2/grub.cfg
+      else
+        grub2-mkconfig -o /boot/grub2/grub.cfg
+      fi
+    elif command -v grub-mkconfig >/dev/null 2>&1 && [[ -e /boot/grub/grub.cfg ]]; then
+      grub-mkconfig -o /boot/grub/grub.cfg
+    else
+      echo "Warning: update-grub/grub-mkconfig not found, regenerate the grub configuration manually before rebooting"
+    fi
+  else
+    echo "Boot options in /etc/default/grub are already set"
   fi
 
   echo

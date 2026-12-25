@@ -1,12 +1,10 @@
 #!/bin/bash
-# Sweep the park depth and report fork cost against dirty footprint.
+# Measure the time for a fork after <depth> operations
+#
 # usage: fork-cost.sh <harness> <input> [depths...]
 #
-# The input is fed on stdin, not as argv[1]. Under afl-clang-fast the harness's
-# main always takes the __AFL_LOOP path and the argv branch is compiled out, so
-# an argv[1] input is silently ignored and every depth reports park_ops=0.
-# Prefer the plain-cc build here anyway: this measures fork cost against dirty
-# footprint, and instrumentation is neither.
+# The harness must read the input from stdin and not be compiled with
+# afl-clang-fast.
 
 set -o pipefail
 

@@ -14,27 +14,13 @@
 
    SPDX-License-Identifier: Apache-2.0
 
-   A preloaded interposer that fails allocation number AFL_ALLOCFAIL_N and
-   then disarms itself. One execution therefore exercises exactly one error
-   path, which is what makes the resulting crash attributable: the input plus
-   the value of N reproduce it, and no second failure muddies the stack.
+   Lets allocation number AFL_ALLOCFAIL_N fail, all others work normally.
 
-   Off unless preloaded, and off when AFL_ALLOCFAIL_N is unset or 0.
-
-     AFL_ALLOCFAIL_N=7 LD_PRELOAD=./afl_allocfail.so ./target input (ELF)
+     AFL_ALLOCFAIL_N=7 LD_PRELOAD=./afl_allocfail.so ./target input
      AFL_ALLOCFAIL_N=7 DYLD_INSERT_LIBRARIES=./afl_allocfail.so ./target input
-   (macOS)
 
-   The two platforms need different machinery. With ELF, defining malloc()
-   here shadows the libc one for the whole process and the real one is
-   recovered through dlsym(RTLD_NEXT); dlsym() allocates on glibc, so the
-   first calls have to be served from a static arena to avoid recursing back
-   into us. dyld does not work that way - libSystem's internal calls are
-   already bound and a shadowing definition would not be seen - so macOS uses
-   explicit interposition instead: a table in __DATA,__interpose pairing each
-   replacement with the original. Calls made from inside this library are not
-   themselves interposed, so the replacements can call malloc() directly and
-   no bootstrap arena is needed.
+   The second one is for macOS, which needs a __DATA,__interpose section instead
+   of just overwriting malloc().
 
  */
 
@@ -66,8 +52,8 @@ static int           afl_allocfail_ready = 0;
 
 #ifndef __APPLE__
 
-/* dlsym() itself allocates on glibc, so the very first calls have to be
-   served from a static arena rather than recursing back into us. */
+/* dlsym() allocates memory on glibc, use this until we have the real malloc()
+ */
 
 static unsigned char afl_boot_arena[65536];
 static size_t        afl_boot_used = 0;
@@ -135,13 +121,8 @@ static void afl_allocfail_init(void) {
 
 #ifdef __APPLE__
 
-/* dyld interposition is live from the process's very first allocation, which
-   on macOS means a long run of loader and libSystem work before the program
-   exists. Failing one of those kills any program, correct or not, so the
-   counter does not start until the inserted library's constructor has run -
-   the point where the loader is done and program code is about to begin.
-   The ELF path reaches the same place by accident: its counter only starts
-   once dlsym() has resolved the real allocator. */
+/* Do not count the allocations of the loader, no program survives if one of
+   these fails. */
 
 static int afl_allocfail_live = 0;
 
@@ -154,7 +135,7 @@ __attribute__((constructor)) static void afl_allocfail_start(void) {
 
 #endif
 
-/* Returns non-zero exactly once, for allocation number AFL_ALLOCFAIL_N. */
+/* Does this allocation have to fail? */
 
 static int afl_allocfail_hit(void) {
 
@@ -284,10 +265,7 @@ char *strdup(const char *s) {
 
 #else                                                          /* __APPLE__ */
 
-/* Explicit dyld interposition. These are ordinary static functions; the
-   table at the bottom is what makes dyld route every other image's calls
-   here. Our own calls to malloc() and friends are not interposed, so they
-   reach libSystem directly. */
+/* Calls from this library are not interposed, so malloc() is the real one. */
 
 static void *afl_i_malloc(size_t size) {
 

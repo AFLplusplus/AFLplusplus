@@ -96,6 +96,33 @@ test -e ../afl-gcc-fast -a -e ../afl-compiler-rt.o && {
     CODE=1
   }
   rm -f test-compcov test.out instrumentlist.txt
+  echo "src:*test-compcov*.c" > instrumentlist.txt
+  AFL_GCC_DENYLIST=instrumentlist.txt ../afl-gcc-fast -o test-compcov test-compcov.c > /dev/null 2>&1
+  test -x test-compcov && test_compcov_binary_functionality ./test-compcov && {
+    echo 1 | AFL_QUIET=1 ../afl-showmap -m ${MEM_LIMIT} -o - -r -- ./test-compcov 2>&1 | grep -q "Captured 0 tuples" && {
+      $ECHO "$GREEN[+] gcc_plugin denylist glob matching works correctly"
+    } || {
+      $ECHO "$RED[!] gcc_plugin denylist glob matching failed"
+      CODE=1
+    }
+  } || {
+    $ECHO "$RED[!] gcc_plugin denylist glob matching compilation failed."
+    CODE=1
+  }
+  rm -f test-compcov
+  AFL_GCC_ALLOWLIST=instrumentlist.txt ../afl-gcc-fast -o test-compcov test-compcov.c > /dev/null 2>&1
+  test -x test-compcov && test_compcov_binary_functionality ./test-compcov && {
+    ! (echo 1 | AFL_QUIET=1 ../afl-showmap -m ${MEM_LIMIT} -o - -r -- ./test-compcov 2>&1 | grep -q "Captured 0 tuples") && {
+      $ECHO "$GREEN[+] gcc_plugin allowlist glob matching works correctly"
+    } || {
+      $ECHO "$RED[!] gcc_plugin allowlist glob matching failed"
+      CODE=1
+    }
+  } || {
+    $ECHO "$RED[!] gcc_plugin allowlist glob matching compilation failed."
+    CODE=1
+  }
+  rm -f test-compcov instrumentlist.txt
   ../afl-gcc-fast -o test-persistent ../utils/persistent_mode/persistent_demo.c > /dev/null 2>&1
   test -e test-persistent && {
     echo foo | AFL_QUIET=1 ../afl-showmap -m ${MEM_LIMIT} -o /dev/null -q -r ./test-persistent && {
