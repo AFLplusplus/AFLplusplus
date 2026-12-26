@@ -3,7 +3,7 @@
   This is the list of all noteworthy changes made in every public
   release of the tool. See README.md for the general instruction manual.
 
-### Version ++5.04a (dev)
+### Version ++5.05c (release)
   ! new state fuzzing mode `-J` for stateful targets (protocols, databases,
     filesystems), see docs/fuzzing_stateful_targets.md
   ! `AFL_LLVM_AUTOSTATE=1` lets afl-clang-fast find state variables and use them
@@ -64,9 +64,8 @@
     - `afl-cmin` and `afl-merge` now honor `AFL_CRASH_EXITCODE` when
       selecting crashing inputs (thanks to @raaller)
     - `afl-cmin.awk` now works with uutils coreutils (default in newer Ubuntu)
-  - afl-addseeds
-    - handle paths with spaces and special characters (thanks to
-      @sahilphad07-sudo)
+  - afl-addseeds now handles paths with spaces and special characters (thanks
+      to @sahilphad07-sudo)
   - afl-system-config/afl-persistent-config updated for more performance
   - frida_mode:
     - bump to 17.24.3
