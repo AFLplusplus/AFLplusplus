@@ -92,6 +92,7 @@ static const u8 count_class_lookup8[256] = {
    - 8th bit: timeout marker */
 #define NEW_BITS_COVERAGE_MASK 0x03
 #define NEW_BITS_VP_MASK 0x04
+#define NEW_BITS_HW_MASK 0x08
 #define NEW_BITS_TIMEOUT_MASK 0x80
 
 /* Write bitmap to file. The bitmap is useful mostly for the secret
@@ -214,6 +215,39 @@ u32 count_non_255_bytes(afl_state_t *afl, u8 *mem) {
 
 }
 
+/* Same as above but without the IJON_SET/IJON_INC area of an IJON map. With
+   AFL_LLVM_IJON_STATE_MAX the edges of all states are counted. */
+
+u32 count_cov_non_255_bytes(afl_state_t *afl, u8 *mem) {
+
+  u32  bytes = afl->ijon_cov_bytes;
+  u32 *ptr = (u32 *)mem;
+  u32  i, ret = 0;
+
+  if (!bytes || bytes > afl->fsrv.real_map_size) {
+
+    bytes = afl->fsrv.real_map_size;
+
+  }
+
+  i = ((bytes + 3) >> 2);
+
+  while (i--) {
+
+    u32 v = *(ptr++);
+
+    if (likely(v == 0xffffffffU)) { continue; }
+    if ((v & 0x000000ffU) != 0x000000ffU) { ++ret; }
+    if ((v & 0x0000ff00U) != 0x0000ff00U) { ++ret; }
+    if ((v & 0x00ff0000U) != 0x00ff0000U) { ++ret; }
+    if ((v & 0xff000000U) != 0xff000000U) { ++ret; }
+
+  }
+
+  return ret;
+
+}
+
 void init_count_class16(void) {
 
   u32 b1, b2;
@@ -239,39 +273,24 @@ void init_count_class16(void) {
    This function is called after every exec() on a fairly large buffer, so
    it needs to be fast. We do this in 32-bit and 64-bit flavors. */
 
-inline u8 has_new_bits(afl_state_t *afl, u8 *virgin_map) {
-
-  /* edges_found is derived from virgin_bits, so a secondary channel - cmplog,
-     a sanitizer binary, anything with its own guard ids - must never be
-     accounted here. Mixing a second guard id space into the primary map is
-     what made 4.40 look 25% better than it was. */
-  /*
-  if (unlikely(virgin_map == afl->virgin_bits && !afl->primary_trace)) {
-
-    FATAL("coverage map of a secondary target merged into virgin_bits");
-
-  }
-
-  */
+static u8 has_new_bits_words(afl_state_t *afl, u8 *virgin_map, u32 from,
+                             u32 to) {
 
 #ifdef WORD_SIZE_64
 
-  u64 *current = (u64 *)afl->fsrv.trace_bits;
-  u64 *virgin = (u64 *)virgin_map;
-
-  u32 i = ((afl->fsrv.real_map_size + 7) >> 3);
+  u64 *current = ((u64 *)afl->fsrv.trace_bits) + from;
+  u64 *virgin = ((u64 *)virgin_map) + from;
 
 #else
 
-  u32 *current = (u32 *)afl->fsrv.trace_bits;
-  u32 *virgin = (u32 *)virgin_map;
-
-  u32 i = ((afl->fsrv.real_map_size + 3) >> 2);
+  u32 *current = ((u32 *)afl->fsrv.trace_bits) + from;
+  u32 *virgin = ((u32 *)virgin_map) + from;
 
 #endif                                                     /* ^WORD_SIZE_64 */
 
-  u8 ret = 0;
-  u8 undo = (u8)(afl->virgin_undo_armed && !afl->virgin_undo_valid &&
+  u32 i = to - from;
+  u8  ret = 0;
+  u8  undo = (u8)(afl->virgin_undo_armed && !afl->virgin_undo_valid &&
                  virgin_map == afl->virgin_bits);
 
   while (i--) {
@@ -291,6 +310,55 @@ inline u8 has_new_bits(afl_state_t *afl, u8 *virgin_map) {
 
     current++;
     virgin++;
+
+  }
+
+  return ret;
+
+}
+
+inline u8 has_new_bits(afl_state_t *afl, u8 *virgin_map) {
+
+  /* edges_found is derived from virgin_bits, so a secondary channel - cmplog,
+     a sanitizer binary, anything with its own guard ids - must never be
+     accounted here. Mixing a second guard id space into the primary map is
+     what made 4.40 look 25% better than it was. */
+  /*
+  if (unlikely(virgin_map == afl->virgin_bits && !afl->primary_trace)) {
+
+    FATAL("coverage map of a secondary target merged into virgin_bits");
+
+  }
+
+  */
+
+#ifdef WORD_SIZE_64
+
+  u32 words = ((afl->fsrv.real_map_size + 7) >> 3);
+  u32 cov_words = (afl->ijon_cov_bytes + 7) >> 3;
+
+#else
+
+  u32 words = ((afl->fsrv.real_map_size + 3) >> 2);
+  u32 cov_words = (afl->ijon_cov_bytes + 3) >> 2;
+
+#endif                                                     /* ^WORD_SIZE_64 */
+
+  u8 ret;
+
+  if (unlikely(afl->ijon_cov_bytes) && likely(cov_words < words) &&
+      likely(virgin_map == afl->virgin_bits)) {
+
+    u8 cov = has_new_bits_words(afl, virgin_map, 0, cov_words);
+    u8 ijon = has_new_bits_words(afl, virgin_map, cov_words, words);
+
+    afl->ijon_only_new = (u8)(!cov && ijon);
+    ret = MAX(cov, ijon);
+
+  } else {
+
+    afl->ijon_only_new = 0;
+    ret = has_new_bits_words(afl, virgin_map, 0, words);
 
   }
 
@@ -433,6 +501,7 @@ u8 *describe_op(afl_state_t *afl, u8 new_bits, size_t max_description_len) {
 
   u8 is_timeout = (new_bits & NEW_BITS_TIMEOUT_MASK) ? 1 : 0;
   u8 is_vp = (new_bits & NEW_BITS_VP_MASK) ? 1 : 0;
+  u8 is_hw = (new_bits & NEW_BITS_HW_MASK) ? 1 : 0;
   u8 cov_bits = new_bits & NEW_BITS_COVERAGE_MASK;
   u8 san_crash_only = (afl->san_case_status & SAN_CRASH_ONLY);
   u8 non_cov_incr = (afl->san_case_status & NON_COV_INCREASE_BUG);
@@ -480,7 +549,7 @@ u8 *describe_op(afl_state_t *afl, u8 new_bits, size_t max_description_len) {
       ret[len_current] = '\0';
 
       ssize_t size_left =
-          real_max_len - len_current - strlen(",+cov,+vp,+san") - 2;
+          real_max_len - len_current - strlen(",+cov,+vp,+hw,+san") - 2;
       if (is_timeout) { size_left -= strlen(",+tout"); }
       if (unlikely(size_left <= 0)) FATAL("filename got too long");
 
@@ -532,6 +601,8 @@ u8 *describe_op(afl_state_t *afl, u8 new_bits, size_t max_description_len) {
   if (cov_bits == 2) { strcat(ret, ",+cov"); }
 
   if (is_vp) { strcat(ret, ",+vp"); }
+
+  if (is_hw) { strcat(ret, ",+hw"); }
 
   if (san_crash_only) { strcat(ret, ",+san"); }
 
@@ -952,6 +1023,8 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
   u8  fn[PATH_MAX];
   u8 *queue_fn = "";
   u8  keeping = 0, res, is_timeout = 0, vp_entry = 0, vp_sample_ready = 0;
+  u8  hw_entry = 0, hw_new = 0;
+  u8  ijon_entry = 0;
   u8  is_crash_save = 0;
   u8  vp_restore_suppressed = 0;
   u8  san_fault = 0, san_idx = 0, feed_san = 0;
@@ -964,6 +1037,12 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
   u64  cksum = 0;                               /* valid if cksumed is true */
 
   afl->san_case_status = 0;
+
+  if (unlikely(afl->hw_bits) && likely(fault == afl->crash_mode)) {
+
+    hw_new = hw_frontier_check(afl);
+
+  }
 
   if (unlikely(afl->fsrv.c11)) {
 
@@ -1124,6 +1203,20 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
        future fuzzing, etc. */
     calculate_new_bits_if_necessary(afl, &new_bits, &bits_counted, &classified);
 
+    if (unlikely(new_bits) && unlikely(afl->ijon_only_new)) {
+
+      if (unlikely(afl->ijon_admit_off)) {
+
+        new_bits = 0;
+
+      } else {
+
+        ijon_entry = 1;
+
+      }
+
+    }
+
     if (likely(!new_bits)) {
 
       if (san_fault == FSRV_RUN_OK) {
@@ -1135,6 +1228,14 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
 
           new_bits |= NEW_BITS_VP_MASK;
           vp_entry = 1;
+          goto save_to_queue;
+
+        }
+
+        if (unlikely(hw_new) && likely(!afl->hw_admit_off)) {
+
+          new_bits |= NEW_BITS_HW_MASK;
+          hw_entry = 1;
           goto save_to_queue;
 
         }
@@ -1221,24 +1322,48 @@ u8 __attribute__((hot)) save_if_interesting(afl_state_t *afl, void *mem,
     }
 
     /* add_to_queue() always advances the find clock and clears the
-       cycles-without-finds counter, but a value-profile-only entry is not a
-       coverage find. Snapshot both here and restore them below so
-       AFL_EXIT_ON_TIME, the explore/exploit switch and the havoc escalation
-       stay driven by coverage alone. */
+       cycles-without-finds counter, but an entry saved for the value profile
+       or a high-water mark alone is not a coverage find. Snapshot both here
+       and restore them below so AFL_EXIT_ON_TIME, the explore/exploit switch
+       and the havoc escalation stay driven by coverage alone. */
     u64 saved_find_time = afl->last_find_time;
     u64 saved_find_execs = afl->last_find_execs;
     u64 saved_longest_find = afl->longest_find_time;
     u64 saved_cycles_wo_finds = afl->cycles_wo_finds;
 
     u8 file_modified = add_to_queue(afl, queue_fn, len, 0);
-    if (vp_entry) {
+    if (vp_entry || unlikely(hw_entry)) {
 
       afl->last_find_time = saved_find_time;
       afl->last_find_execs = saved_find_execs;
       afl->longest_find_time = saved_longest_find;
       afl->cycles_wo_finds = saved_cycles_wo_finds;
+
+    }
+
+    if (vp_entry) {
+
       vp_mark_entry_vp_only(afl, afl->queue_top);
       afl->queue_top->vp_last_ref_cycle = afl->queue_cycle;
+
+    }
+
+    state_credit_parent(afl,
+                        (new_bits & NEW_BITS_COVERAGE_MASK) && !ijon_entry);
+
+    if (unlikely(hw_entry)) {
+
+      afl->queue_top->hw_only = 1;
+      ++afl->hw_only_admits;
+      hw_admit_bound(afl);
+
+    }
+
+    if (unlikely(ijon_entry)) {
+
+      afl->queue_top->ijon_only = 1;
+      ++afl->ijon_only_admits;
+      ijon_admit_bound(afl);
 
     }
 

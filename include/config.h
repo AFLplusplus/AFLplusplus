@@ -582,6 +582,40 @@ We add 4 byte for one u32 length field. */
    (see MAP_SIZE_ALLOCSHADOW_BYTES). */
 #define MAP_SIZE_ALLOCRECORDS 4096
 
+/* State fuzzing mode (-J): maximum number of operations per input */
+
+#define POOL_MAX_OPS 1024U
+
+/* Number of executions for the cost benchmark (-Jb): fork + run, and full
+   process start */
+
+#define STATE_BENCH_FORK_RUNS 200U
+#define STATE_BENCH_SETUP_RUNS 20U
+
+/* High-water channel (-Jm): minimum hit count, and minimum growth in percent
+   over the previous maximum, to save an input */
+
+#define HW_MIN_COUNT 8U
+#define HW_GROWTH_PCT 25U
+
+/* Stop saving high-water inputs when they make up more than this percentage
+   of the queue. Only checked once the queue has STATE_ADMIT_MIN_ITEMS. */
+
+#define STATE_ADMIT_PCT 25U
+#define STATE_ADMIT_MIN_ITEMS 200U
+
+/* ... unless this percentage of them led to new coverage. Only checked once
+   there are STATE_YIELD_MIN_SAMPLE of them. */
+
+#define STATE_YIELD_PCT 10U
+#define STATE_YIELD_MIN_SAMPLE 50U
+
+/* Uncomment for the watchdog in the target (-Jw), which turns a hang into a
+   SIGABRT. Costs a bit of speed in persistent mode. afl-fuzz and the target
+   must be recompiled. */
+
+// #define AFL_TARGET_WATCHDOG
+
 /* Maximum allocator request size (keep well under INT_MAX): */
 
 #define MAX_ALLOC 0x40000000

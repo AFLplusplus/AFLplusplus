@@ -113,6 +113,9 @@ const char SanCovLowestStackName[] = "__sancov_lowest_stack";
 static const char *skip_nozero;
 static const char *use_threadsafe_counters;
 static const char *ijon_enabled;
+static bool        autostate_enabled = false;
+// AFL_LLVM_IJON_STATE_MAX, one copy of the coverage map for each state 0..N
+static int ijon_state_max = 0;
 
 namespace {
 
@@ -175,6 +178,7 @@ class ModuleSanitizerCoverageAFL
                                 ArrayRef<BasicBlock *> AllBlocks);
   void   updateCoverageForSelect(IRBuilder<> &IRB, Value *result, Value *MapPtr,
                                  uint32_t &vector_cnt);
+  Value *applyIJONState(IRBuilder<> &IRB, Value *CoverageIndex);
   void   setNoInstrumentMetadata(Value *V);
   void   insertAbortAtFunctionEntry(Function &F);
   void   collectNoAbortFunctions(Module &M);
@@ -408,6 +412,28 @@ void ModuleSanitizerCoverageAFL::setupEnvironmentVariables() {
   skip_nozero = getenv("AFL_LLVM_SKIP_NEVERZERO");
   use_threadsafe_counters = getenv("AFL_LLVM_THREADSAFE_INST");
   ijon_enabled = getenv("AFL_LLVM_IJON");
+  autostate_enabled = getenv("AFL_LLVM_AUTOSTATE") != NULL;
+  if (char *e = getenv("AFL_LLVM_IJON_STATE_MAX")) {
+
+    ijon_state_max = atoi(e);
+    if (ijon_state_max < 0) { ijon_state_max = 0; }
+    if (ijon_state_max > 255) {
+
+      FATAL(
+          "AFL_LLVM_IJON_STATE_MAX=%d is too large, the maximum is 255. Every "
+          "state adds another copy of the coverage map.",
+          ijon_state_max);
+
+    }
+
+  }
+
+  if (autostate_enabled && !ijon_enabled) {
+
+    ijon_enabled = getenv("AFL_LLVM_AUTOSTATE");
+
+  }
+
   if (getenv("AFL_LLVM_DENY_EXEC")) { deny_exec = true; }
   if (getenv("AFL_LLVM_ABORTLIST")) { abort_list = true; }
 
@@ -523,6 +549,31 @@ Value *ModuleSanitizerCoverageAFL::createGuardPointer(IRBuilder<> &IRB,
       IRB.CreateAdd(IRB.CreatePointerCast(FunctionGuardArray, IntptrTy),
                     ConstantInt::get(IntptrTy, index * 4)),
       Int32PtrTy);
+
+}
+
+Value *ModuleSanitizerCoverageAFL::applyIJONState(IRBuilder<> &IRB,
+                                                  Value       *CoverageIndex) {
+
+  LoadInst *State = IRB.CreateLoad(Int32Ty, AFLIJONState);
+  setNoSanitizeMetadata(State);
+  LoadInst *CovMapSize = IRB.CreateLoad(Int32Ty, AFLCovMapSize);
+  setNoSanitizeMetadata(CovMapSize);
+
+  if (ijon_state_max > 0) {
+
+    // state * map size + edge, umin so that we never write behind the map
+    Value *Region = IRB.CreateBinaryIntrinsic(
+        Intrinsic::umin, State, ConstantInt::get(Int32Ty, ijon_state_max));
+    setNoInstrumentMetadata(Region);
+    return IRB.CreateAdd(IRB.CreateMul(Region, CovMapSize), CoverageIndex);
+
+  }
+
+  // Apply IJON formula: state XOR coverage_index
+  Value *XorResult = IRB.CreateXor(State, CoverageIndex);
+  // Ensure result stays within map bounds to prevent buffer overruns
+  return IRB.CreateURem(XorResult, CovMapSize);
 
 }
 
@@ -878,7 +929,8 @@ void ModuleSanitizerCoverageAFL::emitPathCoverage(Function &F) {
     Value *guardIdx32 =
         IRB.CreateAdd(p, ConstantInt::get(Int32, current_path_guard_base));
     Value *guardIdx = IRB.CreateZExt(guardIdx32, IntegerType::getInt64Ty(Ctx));
-    Value *guardSlot = IRB.CreateGEP(Int32, FunctionGuardArray, guardIdx);
+    Value *guardSlot = IRB.CreateGEP(
+        Int32, IRB.CreatePointerCast(FunctionGuardArray, Int32PtrTy), guardIdx);
     LoadInst *bitmapId = IRB.CreateLoad(Int32, guardSlot);
     setNoSanitizeMetadata(bitmapId);
     setNoInstrumentMetadata(bitmapId);
@@ -889,12 +941,7 @@ void ModuleSanitizerCoverageAFL::emitPathCoverage(Function &F) {
        InjectCoverageAtBlock). */
     if (ijon_enabled && AFLIJONState) {
 
-      LoadInst *IJONStateVal = IRB.CreateLoad(Int32, AFLIJONState);
-      setNoSanitizeMetadata(IJONStateVal);
-      Value    *XorResult = IRB.CreateXor(IJONStateVal, CoverageIndex);
-      LoadInst *CovMapSize = IRB.CreateLoad(Int32, AFLCovMapSize);
-      setNoSanitizeMetadata(CovMapSize);
-      CoverageIndex = IRB.CreateURem(XorResult, CovMapSize);
+      CoverageIndex = applyIJONState(IRB, CoverageIndex);
 
     }
 
@@ -989,12 +1036,7 @@ void ModuleSanitizerCoverageAFL::updateCoverageForSelect(IRBuilder<> &IRB,
     // Apply IJON state-aware coverage if enabled
     if (ijon_enabled && AFLIJONState) {
 
-      LoadInst *IJONStateVal = IRB.CreateLoad(Int32Ty, AFLIJONState);
-      setNoSanitizeMetadata(IJONStateVal);
-      Value    *XorResult = IRB.CreateXor(IJONStateVal, CoverageIndex);
-      LoadInst *CovMapSize = IRB.CreateLoad(Int32Ty, AFLCovMapSize);
-      setNoSanitizeMetadata(CovMapSize);
-      CoverageIndex = IRB.CreateURem(XorResult, CovMapSize);
+      CoverageIndex = applyIJONState(IRB, CoverageIndex);
 
     }
 
@@ -1099,6 +1141,15 @@ bool ModuleSanitizerCoverageAFL::instrumentModule(
   if (ijon_enabled) {
 
     std::tie(uses_ijon_functions, uses_ijon_state) = detectIJONUsage(M);
+
+    // the state can be set in a different module
+    if (autostate_enabled || ijon_state_max > 0) {
+
+      uses_ijon_functions = true;
+      uses_ijon_state = true;
+
+    }
+
     if (!uses_ijon_functions) { ijon_enabled = nullptr; }
 
   }
@@ -1146,6 +1197,15 @@ bool ModuleSanitizerCoverageAFL::instrumentModule(
         M, PtrTy, false, GlobalValue::ExternalLinkage, 0, "__afl_area_ptr");
   AFLCovMapSize = new GlobalVariable(
       M, Int32Ty, false, GlobalValue::ExternalLinkage, 0, "__afl_cov_map_size");
+
+  // the runtime needs this to calculate the map size
+  if (ijon_state_max > 0 && !M.getNamedGlobal("__afl_ijon_state_max_decl")) {
+
+    new GlobalVariable(
+        M, Int32Ty, /*isConstant=*/true, GlobalValue::WeakAnyLinkage,
+        ConstantInt::get(Int32Ty, ijon_state_max), "__afl_ijon_state_max_decl");
+
+  }
 
   One = ConstantInt::get(IntegerType::getInt8Ty(Ctx), 1);
   Zero = ConstantInt::get(IntegerType::getInt8Ty(Ctx), 0);
@@ -2284,14 +2344,7 @@ void ModuleSanitizerCoverageAFL::InjectCoverageAtBlock(Function   &F,
     // Apply IJON state-aware coverage if enabled
     if (ijon_enabled && AFLIJONState) {
 
-      LoadInst *IJONStateVal = IRB.CreateLoad(Int32Ty, AFLIJONState);
-      setNoSanitizeMetadata(IJONStateVal);
-      // Apply IJON formula: state XOR coverage_index
-      Value *XorResult = IRB.CreateXor(IJONStateVal, CoverageIndex);
-      // Ensure result stays within map bounds to prevent buffer overruns
-      LoadInst *CovMapSize = IRB.CreateLoad(Int32Ty, AFLCovMapSize);
-      setNoSanitizeMetadata(CovMapSize);
-      CoverageIndex = IRB.CreateURem(XorResult, CovMapSize);
+      CoverageIndex = applyIJONState(IRB, CoverageIndex);
 
     }
 

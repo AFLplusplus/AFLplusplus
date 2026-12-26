@@ -523,6 +523,8 @@ directory. This includes:
 - `peak_rss_mb`       - max rss usage reached during fuzzing in MB
 - `cpu_affinity`      - CPU core the fuzzer is bound to, or -1 if not bound
 - `edges_found`       - how many edges have been found
+- `cov_edges_found`   - same as `edges_found` but without the `IJON_SET` and
+                        `IJON_INC` entries of an IJON build
 - `total_edges`       - total number of edges in the coverage map
 - `var_byte_count`    - how many edges are non-deterministic
 - `havoc_expansion`   - current havoc expansion level (raised while no new coverage is found)
@@ -541,6 +543,54 @@ Additional entries appear only in specific modes: `extra_binary` and
 `total_execs` are emitted once per extra sanitizer binary (`-b` / `AFL_SAN_*`),
 giving each binary's path and its own execution count; `virgin_bytes` and
 `var_bytes` are emitted only when `AFL_DEBUG` is set (raw coverage dumps).
+
+With `AFL_TIME_ACCOUNTING`:
+
+- `target_time_us`     - time spent in the target since the seeds were loaded, in
+                         microseconds
+- `target_time_pct`    - the same in percent
+- `us_per_exec_target` - average time in the target per execution
+- `us_per_exec_total`  - average time per execution
+
+With the state fuzzing mode `-J`, see
+[fuzzing_stateful_targets.md](fuzzing_stateful_targets.md):
+
+- `state_mode`         - the enabled `-J` letters
+- `slow_path_execs`    - executions done for the startup checks
+- `slow_path_pct`      - the same in percent of all executions
+- `shelf_cells_used`   - used cells of the deep-input shelf
+- `shelf_members`      - queue entries that are favored because of the shelf
+- `contract_check`     - result of the harness self-check: pass, fail or skipped
+- `contract_diff`      - number of edges that were different in the self-check
+- `cost_fork_us`       - time for fork + run in microseconds
+- `cost_setup_us`      - time for a process start in microseconds
+- `cost_prefix_us`     - time for the first half of the operations in
+                         microseconds, only if a custom mutator has
+                         `afl_custom_describe_state_ops`
+- `cost_prefix_pct`    - the same in percent of `cost_fork_us`
+- `hw_only_saves`      - queue entries saved because of a high-water mark
+- `hw_only_paid`       - how many of these led to new coverage
+- `hw_credits`         - how often a high-water mark was raised
+- `hw_slots`           - number of map entries that have a high-water mark
+- `hw_admit_off`       - 1 if no more of these inputs are saved
+
+If a custom mutator has `afl_custom_describe_state`:
+
+- `plugin_described`   - queue entries with a known number of operations
+- `plugin_ops_avg`     - average number of operations
+- `plugin_ops_max`     - highest number of operations
+
+If the target was compiled with IJON:
+
+- `ijon_max_vars`      - number of `IJON_MAX`/`IJON_MIN` slots with an input
+- `ijon_max_updates`   - how often a slot improved
+- `ijon_only_saves`    - queue entries saved because of `IJON_SET`/`IJON_INC`
+- `ijon_only_paid`     - how many of these led to new coverage
+- `ijon_admit_off`     - 1 if no more of these inputs are saved
+- `ijon_replay_int`    - value of `AFL_IJON_REPLAY_INTERVAL`
+
+Note that `edges_found` and `stability` of a normal and an IJON build cannot be
+compared, see [IJON.md](IJON.md#map-size-and-coverage).
 
 `last_edge_execs` backs the execution-count based strategy switches: once the
 favored/covering seed set is exhausted (`pending_favs` reaches 0), staying stuck

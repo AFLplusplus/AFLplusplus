@@ -95,7 +95,18 @@ fsrv_run_result_t __attribute__((hot)) fuzz_run_target(afl_state_t      *afl,
 
   }
 
+  u64 exec_start_us = 0;
+
+  if (unlikely(afl->time_accounting)) { exec_start_us = get_cur_time_us(); }
+
   fsrv_run_result_t res = afl_fsrv_run_target(fsrv, timeout, &afl->stop_soon);
+
+  if (unlikely(afl->time_accounting)) {
+
+    afl->target_exec_us += get_cur_time_us() - exec_start_us;
+    ++afl->target_exec_cnt;
+
+  }
 
 #ifdef __AFL_CODE_COVERAGE
   if (unlikely(!fsrv->persistent_trace_bits)) {
@@ -481,6 +492,17 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 
   */
 
+  /* After a run of a -J helper trace_bits belongs to a different input, so it
+     can not be used as the first trace. */
+
+  if (unlikely(afl->trace_foreign)) {
+
+    afl->trace_foreign = 0;
+    q->exec_cksum = 0;
+    first_run = 1;
+
+  }
+
   if (q->exec_cksum) {
 
     memcpy(afl->first_trace, afl->fsrv.trace_bits, afl->fsrv.map_size);
@@ -558,6 +580,8 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 #ifdef INTROSPECTION
     if (unlikely(!q->bitsmap_size)) { q->bitsmap_size = afl->bitsmap_size; }
 #endif
+
+    if (unlikely(afl->hw_bits)) { hw_absorb(afl); }
 
     classify_counts(&afl->fsrv);
     cksum = hash64(afl->fsrv.trace_bits, afl->fsrv.map_size, HASH_CONST);
@@ -667,6 +691,9 @@ u8 calibrate_case(afl_state_t *afl, struct queue_entry *q, u8 *use_mem,
 
   afl->total_bitmap_size += q->bitmap_size;
   ++afl->total_bitmap_entries;
+
+  run_afl_custom_describe_state(afl, q, use_mem, q->len);
+  if (unlikely(afl->state_mode)) { state_calibration_stats(afl, q); }
 
   update_bitmap_score(afl, q, true);
 

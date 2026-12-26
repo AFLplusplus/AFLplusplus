@@ -17,7 +17,7 @@ extern uint8_t   __afl_vp_enabled_fallback;
 
 static vp_map_t vp_local;
 
-static void begin_exec(void) {
+__attribute__((unused)) static void begin_exec(void) {
 
   vp_local.enabled = 1;
   ++vp_local.exec_id;
@@ -26,17 +26,31 @@ static void begin_exec(void) {
 
 }
 
+#if defined(__FLT16_MANT_DIG__)
+  #define HAVE_HALF 1
+#endif
+#if defined(__BFLT16_MANT_DIG__) || \
+    (defined(__clang__) && __clang_major__ >= 17)
+  #define HAVE_BFLOAT 1
+#endif
+
+#ifdef HAVE_HALF
 __attribute__((noinline)) static int cmp_half(_Float16 a, _Float16 b) {
 
   return a == b;
 
 }
 
+#endif
+
+#ifdef HAVE_BFLOAT
 __attribute__((noinline)) static int cmp_bfloat(__bf16 a, __bf16 b) {
 
   return a == b;
 
 }
+
+#endif
 
 int main(void) {
 
@@ -44,6 +58,7 @@ int main(void) {
   __afl_vp_map = &vp_local;
   __afl_vp_enabled_fallback = 1;
 
+#ifdef HAVE_HALF
   volatile _Float16 hp = 0.0f16, hn = -0.0f16;
   begin_exec();
   int      r1 = cmp_half(hp, hn);
@@ -62,7 +77,9 @@ int main(void) {
   uint16_t len2 = vp_local.control_len;
   if (r2) return 5;
   if (len2 != 0) return 6;
+#endif
 
+#ifdef HAVE_BFLOAT
   volatile __bf16 bp = (__bf16)0.0f, bn = (__bf16)-0.0f;
   begin_exec();
   int      r3 = cmp_bfloat(bp, bn);
@@ -74,6 +91,7 @@ int main(void) {
   if (len3 != 1) return 8;
   if (bfloat_d0 != 0) return 9;
   if (bfloat_d1 != 0) return 10;
+#endif
 
   return 0;
 

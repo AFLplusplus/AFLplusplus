@@ -57,9 +57,12 @@ To learn about fuzzing other targets, see:
 * Network services:
   [best_practices.md#fuzzing-a-network-service](best_practices.md#fuzzing-a-network-service)
 * Non-linux: [unicorn_mode/README.md](../unicorn_mode/README.md)
+* Stateful targets (protocols, databases, filesystems):
+  [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md)
 
 ## Additional information
 
+* Annotating the target with IJON: [IJON.md](IJON.md)
 * Value profiling:
   [value_profiling.md](value_profiling.md)
 * Tools that help fuzzing with AFL++:

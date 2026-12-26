@@ -262,6 +262,8 @@ static void test_lightweight_run_deadline_and_fault(void **state) {
   assert_int_equal(lightweight_run(afl, buf, sizeof(buf)), 2);
   assert_int_equal(g_run_calls, 0);
 
+  /* a run that starts before the stage deadline still gets the full exec
+     timeout */
   g_time = 900;
   afl->frameshift_deadline = 1000;
   assert_int_equal(lightweight_run(afl, buf, sizeof(buf)), 1);

@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "bug-pass.h"
@@ -31,11 +32,21 @@ static AllocSizeRecord *find_record(void *p) {
 
 static void write_marker(const char *path) {
 
-  if (!path) return;
-  FILE *f = fopen(path, "w");
+  static int  written;
+  struct stat st;
+
+  if (!path || written) return;
+  if (stat(path, &st) == 0 && st.st_size > 0) {
+
+    written = 1;
+    return;
+
+  }
+
+  FILE *f = fopen(path, "a");
   if (!f) return;
   fputs("persistent-reset\n", f);
-  fclose(f);
+  if (fclose(f) == 0) written = 1;
 
 }
 

@@ -1331,6 +1331,29 @@ void mode_final_checkout(aflcc_state_t *aflcc) {
 
   instrument_opt_mode_exclude(aflcc);
 
+  if (aflcc->lto_mode || aflcc->instrument_mode != INSTRUMENT_PCGUARD) {
+
+    static const char *pcguard_only[] = {"AFL_LLVM_AUTOSTATE",
+                                         "AFL_LLVM_IJON_STATE_MAX"};
+
+    for (u32 i = 0; i < sizeof(pcguard_only) / sizeof(*pcguard_only); ++i) {
+
+      if (!getenv(pcguard_only[i])) { continue; }
+
+      if (!be_quiet) {
+
+        WARNF(
+            "%s needs the PCGUARD instrumentation of afl-clang-fast, ignored.",
+            pcguard_only[i]);
+
+      }
+
+      unsetenv(pcguard_only[i]);
+
+    }
+
+  }
+
   u8 *ptr2;
 
   if ((ptr2 = getenv("AFL_LLVM_DICT2FILE")) != NULL && *ptr2 != '/')
@@ -3919,6 +3942,12 @@ static void edit_params(aflcc_state_t *aflcc, u32 argc, char **argv,
     if (getenv("AFL_LLVM_IJON")) {
 
       load_llvm_pass(aflcc, "afl-llvm-ijon-pass.so");
+
+    }
+
+    if (getenv("AFL_LLVM_AUTOSTATE")) {
+
+      load_llvm_pass(aflcc, "afl-llvm-autostate-pass.so");
 
     }
 

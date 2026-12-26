@@ -71,6 +71,83 @@ The same code paths will count as different coverage depending on the value of `
 Use sparingly—too many states may cause state explosion.  
 Example: `IJON_STATE(has_hello + has_login)` distinguishes protocol states.
 
+Note that
+
+- the value is XORed into the current state, it does not replace it. If you want
+  the coverage to depend on the current state only, and not on how the target got
+  there, pass the difference to the last call:
+  `IJON_STATE(prev ^ cur); prev = cur;`. Reset `prev` at the start of every
+  execution.
+- only the lower 16 bits are used. If you need more, fold them first:
+  `n = ((n >> 16) ^ n) & 0xffff;`.
+
+Compile with `AFL_LLVM_IJON_STATE_MAX` if you do not want this.
+
+#### `AFL_LLVM_IJON_STATE_MAX=N`
+
+If you know the number of states, compile with `AFL_LLVM_IJON_STATE_MAX=N`. Then
+every state from 0 to `N` has its own copy of the coverage map and there are no
+collisions. `IJON_STATE(n)` sets the state to `n`, there is no XOR. If `n` is
+larger than `N` the target aborts.
+
+Use this for the progress in a protocol, e.g. connected, keys exchanged,
+authenticated, channel open. Do not use it for configuration values, counters or
+bitmasks, `IJON_SET` or `IJON_INC` are better for these.
+
+The map is `N + 1` times as large, so keep `N` low. The maximum is 255. As an
+example, with `N=6` for the Samba SMB2 server the map grew from 400 KB to 2.9 MB
+and the speed went down by 4%.
+
+Compile all files with this variable and not only the ones that use
+`IJON_STATE()`. It only works with afl-clang-fast in PCGUARD mode (the default),
+otherwise a warning is shown and it is ignored.
+
+With `AFL_NO_IJON` or `AFL_DISABLE_LLVM_INSTRUMENTATION`, and in constructors that
+run before the map is set up, the state is always 0.
+
+If you just want to reward progress and do not need separate coverage for each
+state, try `IJON_MAX_AT(slot + state, work_done)` first. It does not need a larger
+map and worked better for us on nginx.
+
+#### Automatic state detection
+
+Compile with `AFL_LLVM_AUTOSTATE=1` and afl-clang-fast finds the state variables
+itself and uses their values like `IJON_STATE()` would. You do not have to change
+the target or set `AFL_LLVM_IJON`.
+
+A state variable is a global integer or an integer in a struct (also a bitfield)
+that is compared to at least three different constants in the same source file,
+with `if` or `switch`. Whenever the file writes to it, the state is updated.
+
+Limitations:
+
+* Files that write to the variable but do not compare it are not instrumented.
+* A struct member has one state for all objects of that type. If there are two
+  sessions, the last write counts.
+* Local variables, arrays and pointers are ignored.
+* Bitfields in the first member of a struct are only found if the struct is a
+  global variable.
+* It only works with afl-clang-fast in PCGUARD mode (the default), otherwise a
+  warning is shown and it is ignored.
+
+In larger targets this also finds variables that are not a state, e.g. in crypto
+code, and the stability can become very low. Use `AFL_AUTOSTATE_SCOPE` to select
+source files (comma separated list of strings that are searched in the path) and
+`AFL_AUTOSTATE_MIN_STORES` to only use variables that are also set to constants
+(this excludes all bitfields):
+
+```sh
+AFL_LLVM_AUTOSTATE=1 AFL_AUTOSTATE_VERBOSE=1 AFL_AUTOSTATE_SCOPE=ssl/statem \
+  AFL_AUTOSTATE_MIN_STORES=2 make CC=afl-clang-fast
+```
+
+`AFL_AUTOSTATE_VERBOSE=1` shows which variables were selected. Check this list,
+and `stability` in `fuzzer_stats` when fuzzing.
+
+The state is reset for every `__AFL_LOOP()` iteration. With
+`AFL_LLVM_IJON_STATE_MAX=N` the values are mapped to the `N + 1` states, so
+different values can end up in the same one.
+
 #### `IJON_CTX(x)`
 Scoped state hashing: temporarily incorporates variable `x` into the state hash.  
 Useful for distinguishing behavior based on execution context.  
@@ -155,6 +232,14 @@ Stored maximum-reaching inputs are validated and loaded again when AFL++ starts.
 The scheduler replays them round-robin after every 15 normal scheduler turns,
 so IJON replay occupies at most one of every 16 scheduling opportunities. New
 coverage found during replay enters the queue as an independent root entry.
+`AFL_IJON_REPLAY_INTERVAL=N` changes that to every N-th turn, 0 disables the
+replay. `ijon_max_vars` and `ijon_max_updates` in `fuzzer_stats` show how many
+slots are used and how often they improved.
+
+If you use `IJON_MAX` together with `IJON_SET` or `IJON_INC`, check that the queue
+does not grow too much. The latter can create so many queue entries that there is
+not enough time left for the inputs that increase the maximum. Either limit them
+with `AFL_IJON_ADMIT_PCT` or set `AFL_IJON_REPLAY_INTERVAL` to a lower value.
 
 ## Usage Instructions
 
@@ -213,11 +298,68 @@ echo test > test_input.txt && AFL_DUMP_MAP_SIZE=1 ./target
 AFL_IJON_HISTORY_LIMIT=1000 afl-fuzz -S worker -i input_dir -o output_dir -- ./target
 ```
 
+### Map size and coverage
+
+The map of an IJON build has three parts:
+
+```
+[ coverage | IJON_MAP (64 KB) | IJON_BYTES (4 KB) ]
+   edges     IJON_SET/_INC      IJON_MAX/_MIN slots
+```
+
+The first two are the coverage map of afl-fuzz, as a new value for `IJON_SET` has
+to look like new coverage. Because of this the numbers are different from a normal
+build:
+
+* `AFL_DUMP_MAP_SIZE` and `Target map size:` in the afl-fuzz output are the size of
+  all three parts. `AFL_DUMP_MAP_SIZE` also prints the individual sizes to stderr.
+* `total_edges` and `edges_found` in `fuzzer_stats` include the `IJON_SET` part.
+* `cov_edges_found` in `fuzzer_stats` are only the real edges. Use this to compare
+  to a normal build.
+
+With `AFL_LLVM_IJON_STATE_MAX` the edges of all states are counted in
+`cov_edges_found`. To compare this to a different build, run both queues through
+the same coverage build.
+
+### Limiting the queue size
+
+`IJON_SET` and `IJON_INC` can create a lot of queue entries. With
+`AFL_IJON_ADMIT_PCT=N` afl-fuzz stops saving inputs that are only interesting
+because of them when these are N% of the queue (and the queue has at least 200
+entries). The default is no limit.
+
+`IJON_MAX` and `IJON_MIN` have one input per slot and do not need a limit. See
+`AFL_IJON_RETIRE_MAX` above for how to drop finished ones.
+
+These entries in `fuzzer_stats` show what IJON is doing:
+
+- `ijon_max_vars` - number of `IJON_MAX`/`IJON_MIN` slots that have an input
+- `ijon_max_updates` - how often a slot improved
+- `ijon_only_saves` - queue entries saved only because of `IJON_SET`/`IJON_INC`
+- `ijon_only_paid` - how many of these led to new coverage
+- `ijon_admit_off` - 1 if the limit was reached
+- `ijon_replay_int` - value of `AFL_IJON_REPLAY_INTERVAL`
+
+To check if a binary was compiled with IJON:
+
+```sh
+nm ./target | grep __afl_ijon_enabled     # "D" = IJON, "V" = no IJON
+```
+
 ### Environment Variables
 
 - **`AFL_LLVM_IJON=1`**: Enables IJON instrumentation during compilation
-- **`AFL_IJON_HISTORY_LIMIT=N`**: Sets the maximum number of IJON max-value inputs stored on the host (default: 20)
+- **`AFL_LLVM_IJON_STATE_MAX=N`**: Use a separate coverage map for each of the `N + 1` states during compilation, see [above](#afl_llvm_ijon_state_maxn). Requires `AFL_LLVM_IJON=1`
+- **`AFL_LLVM_AUTOSTATE=1`**: Find state variables automatically during compilation, see [above](#automatic-state-detection)
 - **`AFL_IJON_RETIRE_MAX=1`**: Treats `UINT64_MAX` IJON max values as completed targets and stops scheduling their stored IJON input
+- **`AFL_IJON_ADMIT_PCT=N`**: Maximum percentage of the queue for inputs that are only saved because of `IJON_SET`/`IJON_INC` (default: 0, no limit)
+- **`AFL_IJON_REPLAY_INTERVAL=N`**: Replay an `IJON_MAX` input every N turns (default: 16, 0 disables this)
+- **`AFL_IJON_HISTORY_LIMIT=N`**: Maximum number of `finding_*.dat` files in `<out>/ijon_max/` (default: 0, none)
+
+The `finding_*.dat` files are just a history of all improvements, afl-fuzz does not
+use them. When the limit is reached the oldest one is overwritten. Set it to at
+least the number of your `IJON_MAX`/`IJON_MIN` annotations, otherwise a warning is
+shown.
 
 ## Performance (Super Mario Bros. Level 1.1, ijon_max(pos_y/16, world_pos))
 
@@ -307,17 +449,8 @@ Base Address    ┌────────────────────�
 - **Consistent Layout**: Same memory organization regardless of target size
 - **Fastresume Support**: IJON offsets preserved across fuzzing sessions
 
-### The other tools
+### Other tools
 
-`afl-showmap`, `afl-cmin`, `afl-tmin` and `afl-analyze` see the same map
-afl-fuzz does: coverage plus the 64 KB `IJON_SET`/`IJON_INC` area, with the
-4 KB of `IJON_MAX` slots (and a bug-pass map, if the target has one) excluded,
-because those hold wide values rather than hit counts and would otherwise be
-reported as tuples, minimised against, or bucket-classified in place. So an
-`afl-showmap` dump of an IJON target lists tuples above the coverage size, and
-two inputs that differ only in an `IJON_SET` value are two different traces —
-which is what makes `afl-cmin` keep both, exactly as afl-fuzz would.
-
-The IJON channels need a map to write into: a bare `./target` run leaves them
-alone, while a run under any of these tools has one. Nothing has to be passed
-for that.
+`afl-showmap`, `afl-cmin`, `afl-tmin` and `afl-analyze` use the coverage and the
+`IJON_SET`/`IJON_INC` part of the map, but not the `IJON_MAX` slots. So `afl-cmin`
+keeps two inputs that only differ in an `IJON_SET` value.

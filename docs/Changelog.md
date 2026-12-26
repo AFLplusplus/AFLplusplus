@@ -4,7 +4,17 @@
   release of the tool. See README.md for the general instruction manual.
 
 ### Version ++5.04a (dev)
+  ! new state fuzzing mode `-J` for stateful targets (protocols, databases,
+    filesystems), see docs/fuzzing_stateful_targets.md
+  ! `AFL_LLVM_AUTOSTATE=1` lets afl-clang-fast find state variables and use them
+    for the coverage, see docs/IJON.md
   - afl-fuzz
+    - IJON: `AFL_IJON_ADMIT_PCT` limits how many inputs are saved because of
+      `IJON_SET`/`IJON_INC`, `AFL_IJON_REPLAY_INTERVAL` sets how often
+      `IJON_MAX` inputs are used, and there are new `ijon_*` entries in
+      `fuzzer_stats`
+    - new `cov_edges_found` in `fuzzer_stats`, the edges without the IJON map
+    - `AFL_TIME_ACCOUNTING` measures the time spent in the target
     - frameshift timeout fix (fixes spurious timeouts that can occur, especially
       with persistent loop counts of 1
     - timeout fix for slow starting targets (until they reach the fork server)
@@ -37,6 +47,10 @@
     - macOS: `__AFL_LOOP` is now detected by the PCGUARD and LTO passes
       (Mach-O symbol prefix)
     - macOS: fix writes past the shared map with IJON or the bug oracle map
+    - fix a crash with IJON in large targets with instrumented shared libraries
+      on systems that use POSIX shared memory (macOS)
+    - `AFL_LLVM_MAP_ADDR` works again for targets with more than two million
+      edges
     - macOS: fix clang crashing with "pointer being freed was not allocated"
       when`AFL_LLVM_DICT2FILE` is set
     - FreeBSD: fix occasional fork server hangs in waitpid() after hours of
@@ -73,6 +87,9 @@
     - qasan: fix build with libcs where `FILE` is an opaque type (thanks to
       @qiyuhuating)
   - custom mutators
+    - new optional functions `afl_custom_describe_state()` and
+      `afl_custom_describe_state_ops()` to report the operations in an input
+    - added `custom_mutators/state_records` for stateful targets
     - grammar_mutator: fixes
     - gramatron: lots of fixes (thanks to @renatahodovan)
     - added `custom_mutators/compiler_fuzzer`: the afl-compiler-fuzzer

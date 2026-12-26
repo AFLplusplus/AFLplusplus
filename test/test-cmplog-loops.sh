@@ -8,14 +8,22 @@
 cd "$(dirname "$0")/.." || exit 1
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'; GREY="\033[1;90m"
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIP=0
 unset AFL_LLVM_FUSED AFL_LLVM_MINMAX AFL_LLVM_VECTORS AFL_LLVM_DENSE
+
+CLANG_MAJOR=$(echo __clang_major__ | ./afl-clang-fast -E -P -x c - 2>/dev/null | \
+  tr -d ' ' | grep -v '^$' | tail -n 1)
+case "$CLANG_MAJOR" in ''|*[!0-9]*) CLANG_MAJOR=0 ;; esac
 
 test_loop() {
     local mode="$1" opt="$2" name="$3" expected="$4" code="$5" variant="${6:-}"
     local hook
     local cc_flags=()
     local extra_env=()
+    if [ "$opt" = "o1" ] && [ "$CLANG_MAJOR" -lt 17 ]; then
+        ((SKIP++))
+        return
+    fi
     echo "$code" > /tmp/t.c
     if [ "$opt" = "o0" ]; then
         cc_flags=(-O0)
@@ -90,5 +98,8 @@ test_loop "cmplog" "o0" "o0-optout-while" 0 '__attribute__((noinline,optnone)) i
 test_loop "vp" "o0" "o0-optout-while" 1 '__attribute__((noinline,optnone)) int test(int n) { int i=0; while(i<n){ i++; } return i; } int main(){return test(10);}' "no_mem2reg"
 
 rm -f /tmp/t.c /tmp/t.ll
+if [ "$SKIP" -gt 0 ]; then
+    echo -e "$GREY[*] Skipped $SKIP -O1 checks: their expected hook counts need LLVM 17+ (found $CLANG_MAJOR)"
+fi
 echo -e "$GREY[*] Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

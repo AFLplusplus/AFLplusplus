@@ -798,6 +798,10 @@ from the `fastresume.bin` file, which afl-fuzz writes only on a clean shutdown
 (so it needs AFL++ >= 4.22a and no `AFL_NO_FASTRESUME`; otherwise the cause is
 reported as `unknown` and does count).
 
+Note for scripts: `fuzzer_stats` also exists if an instance aborted at startup, as
+afl-fuzz writes it with the old values when resuming. To check if an instance is
+running use `afl-whatsup` or `afl-health`, or look at `last_update` in the file.
+
 Another tool to inspect the current state and history of a specific instance is
 afl-plot, which generates an index.html file and graphs that show how the
 fuzzing instance is performing. The syntax is `afl-plot instance_dir web_dir`,
@@ -932,7 +936,17 @@ conditional with `#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` (a flag also
 shared with libfuzzer and honggfuzz) or `#ifdef __AFL_COMPILER` (this one is
 just for AFL++).
 
-### k) Known limitations & areas for improvement
+Some helpers for this are in [utils/state_oracles](../utils/state_oracles/README.md):
+save/load/save comparison, failing allocations, detection of uninitialized memory
+in the output, and buffers with a guard page.
+
+### k) Fuzzing stateful targets
+
+If your target is a protocol, a database, a filesystem or similar, try the state
+fuzzing mode with `afl-fuzz -Jdm`. See
+[fuzzing_stateful_targets.md](fuzzing_stateful_targets.md).
+
+### l) Known limitations & areas for improvement
 
 Here are some of the most important caveats for AFL++:
 
