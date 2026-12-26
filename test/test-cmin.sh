@@ -113,7 +113,6 @@ for TOOL in $TOOLS; do
     ok "$T minimizes to the expected files"
   else
     bad "$T minimized to [$(names "$OUT")] with exit code $RC (expected a c d)"
-    cat "$TMP/log"
   fi
 
   if [ "$(edges "$IN")" = "$(edges "$OUT")" ]; then
@@ -307,7 +306,6 @@ if [ "$RC" = 0 ] && [ "$(names "$TMP/out_exitcode")" = "special " ]; then
   ok "afl-cmin -C keeps inputs matching AFL_CRASH_EXITCODE"
 else
   bad "afl-cmin -C did not keep just the custom crash (exit $RC)"
-  cat "$TMP/log"
 fi
 
 if [ -n "$PERSIST" ]; then
@@ -317,7 +315,6 @@ if [ -n "$PERSIST" ]; then
     ok "afl-cmin does not treat a persistent stop as an exit code"
   else
     bad "afl-cmin misclassified a persistent stop (exit $RC)"
-    cat "$TMP/log"
   fi
 fi
 

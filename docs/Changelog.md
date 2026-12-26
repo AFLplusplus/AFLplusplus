@@ -63,6 +63,7 @@
   - afl-cmin
     - `afl-cmin` and `afl-merge` now honor `AFL_CRASH_EXITCODE` when
       selecting crashing inputs (thanks to @raaller)
+    - `afl-cmin.awk` now works with uutils coreutils (default in newer Ubuntu)
   - afl-addseeds
     - handle paths with spaces and special characters (thanks to
       @sahilphad07-sudo)

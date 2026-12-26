@@ -165,8 +165,6 @@ struct afl_pass : afl_base_pass {
         neverZero(!getenv("AFL_GCC_SKIP_NEVERZERO")),
         inst_blocks(0) {
 
-    initInstrumentList();
-
   }
 
   /* How likely (%) is a block to be instrumented?  */
