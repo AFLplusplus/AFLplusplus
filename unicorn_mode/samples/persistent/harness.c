@@ -228,7 +228,7 @@ int main(int argc, char **argv, char **envp) {
     uc_reg_write(uc, UC_X86_REG_RSP, &stack_val);
 
     // reserve some space for our input data
-    mem_map_checked(uc, INPUT_LOCATION, INPUT_SIZE_MAX, UC_PROT_READ);
+    mem_map_checked(uc, INPUT_LOCATION, INPUT_SIZE_MAX, UC_PROT_READ | UC_PROT_WRITE);
 
     // build a "dummy" argv with length 2 at 0x10000:
     // 0x10000 argv[0]  NULL
