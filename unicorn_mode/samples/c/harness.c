@@ -37,7 +37,7 @@ static const int64_t BASE_ADDRESS = 0x100000;
 static const int64_t CODE_ADDRESS = 0x101139;
 static const int64_t END_ADDRESS = 0x10120d;
 // Address of the stack (Some random address again)
-static const int64_t STACK_ADDRESS = (((int64_t) 0x01) << 58);
+static const int64_t STACK_ADDRESS = (((int64_t) 0x01) << 30);
 // Size of the stack (arbitrarily chosen, just make it big enough)
 static const int64_t STACK_SIZE = 0x10000;
 // Location where the input will be placed (make sure the emulated program knows this somehow, too ;) )
@@ -208,7 +208,7 @@ int main(int argc, char **argv, char **envp) {
     uc_reg_write(uc, UC_X86_REG_RSP, &stack_val);
 
     // reserve some space for our input data
-    mem_map_checked(uc, INPUT_LOCATION, INPUT_SIZE_MAX, UC_PROT_READ);
+    mem_map_checked(uc, INPUT_LOCATION, INPUT_SIZE_MAX, UC_PROT_READ | UC_PROT_WRITE);
 
     // build a "dummy" argv with length 2 at 0x10000: 
     // 0x10000 argv[0]  NULL
