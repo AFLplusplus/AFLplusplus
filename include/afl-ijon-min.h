@@ -47,27 +47,25 @@ typedef struct {
 
 } ijon_min_state;
 
-/* UNIFIED SHARED MEMORY LAYOUT - DYNAMIC DESIGN
+/* SHARED MEMORY LAYOUT
  *
- * Dynamic shared memory layout for all map sizes:
- * [0...coverage_size-1]                           : Coverage bitmap (variable
- * size) [coverage_size...coverage_size+IJON_MAP-1]      : IJON set/inc area
- * (65536 bytes) [coverage_size+IJON_MAP...coverage_size+IJON_MAP+IJON_BYTES-1]
- * : IJON max area (4096 bytes)
+ * cov is the size of the coverage map rounded up to 64:
  *
- * Where coverage_size = map_size - MAP_SIZE_IJON_MAP - MAP_SIZE_IJON_BYTES
+ *   [0, cov)                          coverage bitmap, one byte per edge
+ *   [cov, cov + IJON_MAP)             IJON_SET / IJON_INC / IJON_STATE
+ *   [cov + IJON_MAP, ... + IJON_BYTES) IJON_MAX / IJON_MIN slots, u64 each
  *
- * OFFSET CALCULATIONS (ALIGNED):
- * Target IJON offset: __afl_map_size - 2*MAP_SIZE_IJON_BYTES -
- * MAP_SIZE_IJON_MAP Fuzzer IJON offset: map_size - MAP_SIZE_IJON_BYTES -
- * MAP_SIZE_IJON_MAP
+ * Target side (afl-compiler-rt.o.c):
+ *   __afl_cov_map_size = cov
+ *   __afl_map_size     = cov + MAP_SIZE_IJON_MAP + MAP_SIZE_IJON_BYTES
+ *   __afl_set_map_size = cov + MAP_SIZE_IJON_MAP, start of the max slots
+ *                        (__afl_ijon_bits), a persistent loop clears up to here
  *
- * Both calculations produce identical results:
- * - Target __afl_map_size includes full IJON areas (coverage + IJON_MAP +
- * IJON_BYTES)
- * - Fuzzer map_size has MAP_SIZE_IJON_BYTES subtracted by
- * afl->fsrv.real_map_size -= MAP_SIZE_IJON_BYTES
- * - Target compensates by subtracting extra MAP_SIZE_IJON_BYTES in calculation
+ * Fuzzer side: the forkserver reports __afl_map_size and
+ * configure_ijon_runtime() subtracts MAP_SIZE_IJON_BYTES from it, so
+ * afl->fsrv.map_size == __afl_set_map_size. The set/inc area is part of the
+ * fuzzer's coverage map (and of total_edges), otherwise IJON_SET would have no
+ * effect.
  */
 
 // Dynamic shared memory access structure for all map sizes
@@ -80,6 +78,9 @@ typedef struct {
 
 /* ijon global state variable*/
 extern int afl_ijon_retire_max;
+
+/* AFL_IJON_REPLAY_INTERVAL */
+extern int afl_ijon_replay_interval;
 
 /* Function prototypes */
 ijon_min_state  *new_ijon_min_state(char *max_dir);

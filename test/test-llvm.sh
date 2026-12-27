@@ -272,6 +272,33 @@ test -e ../afl-clang-fast -a -e ../split-switches-pass.so && {
     CODE=1
   }
   rm -f test-compcov test.out instrumentlist.txt
+  echo "src:*test-compcov*.c" > instrumentlist.txt
+  AFL_DEBUG=1 AFL_LLVM_DENYLIST=instrumentlist.txt ../afl-clang-fast -o test-compcov test-compcov.c > test.out 2>&1
+  test -e test-compcov && test_compcov_binary_functionality ./test-compcov && {
+    grep -q "No instrumentation targets found" test.out && {
+      $ECHO "$GREEN[+] llvm_mode denylist glob matching works correctly"
+    } || {
+      $ECHO "$RED[!] llvm_mode denylist glob matching failed"
+      CODE=1
+    }
+  } || {
+    $ECHO "$RED[!] llvm_mode denylist glob matching compilation failed"
+    CODE=1
+  }
+  rm -f test-compcov test.out
+  AFL_DEBUG=1 AFL_LLVM_ALLOWLIST=instrumentlist.txt ../afl-clang-fast -o test-compcov test-compcov.c > test.out 2>&1
+  test -e test-compcov && test_compcov_binary_functionality ./test-compcov && {
+    ! grep -q "No instrumentation targets found" test.out && {
+      $ECHO "$GREEN[+] llvm_mode allowlist glob matching works correctly"
+    } || {
+      $ECHO "$RED[!] llvm_mode allowlist glob matching failed"
+      CODE=1
+    }
+  } || {
+    $ECHO "$RED[!] llvm_mode allowlist glob matching compilation failed"
+    CODE=1
+  }
+  rm -f test-compcov test.out instrumentlist.txt
  test "$SYS" = "i686" -o "$SYS" = "x86_64" -o "$SYS" = "amd64" && {
   AFL_LLVM_CMPLOG=1 ../afl-clang-fast -o test-cmplog test-cmplog.c > /dev/null 2>&1
   test -e test-cmplog && {

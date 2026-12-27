@@ -1,8 +1,8 @@
 !/coresight_mode
-*.dSYM
-*.o
-*.pyc
-*.so
+**/*.dSYM
+**/*.o
+**/*.pyc
+**/*.so
 .sync_tmp
 .test
 .test2

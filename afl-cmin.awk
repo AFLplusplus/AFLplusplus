@@ -429,18 +429,17 @@ BEGIN {
 
   if (!showmap || 0 != system("test -x "showmap )) {
     print "[-] Error: can't find 'afl-showmap' - please set AFL_PATH." > "/dev/stderr"
+    if (!ENVIRON["AFL_KEEP_TRACES"]) {
+      system("rm -rf "trace_dir" 2>/dev/null")
+    }
     exit 1
   }
 
   # get list of input filenames sorted by size
   i = 0
   # yuck, gnu stat is option incompatible to bsd stat
-  # we use a heuristic to differentiate between
-  # GNU stat and other stats
-  cmd = "stat --version 2>/dev/null"
-  cmd | getline statversion
-  close(cmd)
-  if (statversion ~ /GNU coreutils/ || statversion ~ /BusyBox/) {
+  # only GNU compatible stats (coreutils, uutils, busybox) know -c
+  if (0 == system("stat -c '%s %n' / >/dev/null 2>&1")) {
     stat_format = "-c '%s %n'" # GNU
   } else {
     stat_format = "-f '%z %N'" # *BSD, MacOS
@@ -458,6 +457,9 @@ BEGIN {
     # same name in different subdirectories would silently replace each other
     if (infilesSmallToBig[i] in infilesSmallToBigMap) {
       print "[-] Error: '"infilesSmallToBig[i]"' exists more than once in '"in_dir"', this version cannot handle that - please use afl-cmin (the C version)." > "/dev/stderr"
+      if (!ENVIRON["AFL_KEEP_TRACES"]) {
+        system("rm -rf "trace_dir" 2>/dev/null")
+      }
       exit 1
     }
     infilesSmallToBigMap[infilesSmallToBig[i]] = infilesSmallToBigFull[i]

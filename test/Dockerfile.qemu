@@ -12,5 +12,5 @@ FROM base
 WORKDIR /AFLplusplus
 COPY . .
 
-RUN make -j$(nproc) source-only
+RUN make clean && make -j$(nproc) source-only
 RUN cd test && ./test-all.sh

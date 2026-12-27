@@ -149,7 +149,9 @@ u64 get_binary_hash(u8 *fn) {
   #define SHA_BIG_ENDIAN
 #elif defined __LITTLE_ENDIAN__
 /* override */
-#elif defined __BYTE_ORDER
+#elif defined __BYTE_ORDER || defined __BYTE_ORDER__
+  /* __BYTE_ORDER__ is a compiler builtin; systems without <endian.h>
+     (QNX) rely on it. */
   #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     #define SHA_BIG_ENDIAN
   #endif

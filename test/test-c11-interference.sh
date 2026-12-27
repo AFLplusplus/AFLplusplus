@@ -37,6 +37,7 @@ BINDIR=$(./afl-cc --version 2>/dev/null | sed -n 's/^InstalledDir: //p' | head -
 test -d "$BINDIR" || BINDIR=.
 
 OPT=$(command -v "$BINDIR/opt" || command -v opt || true)
+CLANG=$(command -v "$BINDIR/clang" || command -v clang || true)
 OBJDUMP=$(command -v "$BINDIR/llvm-objdump" || command -v llvm-objdump || \
     command -v objdump)
 LLVMDIS=$(command -v "$BINDIR/llvm-dis" || command -v llvm-dis || true)
@@ -60,13 +61,13 @@ skip() { printf "%-50s ${GREY}SKIP${NC} (%s)\n" "$1" "$2"; }
 
 # Print the IR basic block(s) (blank-line-separated paragraphs) that contain the
 # C11 store, i.e. the artificial "Then" block.
-artificial_block() { awk 'BEGIN{RS="";} /store i32 [0-9]+, ptr %[0-9]+, align 1, !nosanitize.*!afl\.skip/' "$1"; }
+artificial_block() { awk 'BEGIN{RS="";} /store i32 [0-9]+, (ptr|i32\*) %[0-9]+, align 1, (!nosanitize.*!afl\.skip|!afl\.skip.*!nosanitize)/' "$1"; }
 
 echo -e "$GREY[*] C11 interference checks..."
 
 # --- 0. C11 actually inserts its comparison (opt-only, names intact) --------
-if [ -n "$OPT" ] && [ -x ./afl-c11-pass.so ]; then
-    ./afl-clang-fast -O0 -Xclang -disable-O0-optnone -S -emit-llvm "$SRC" \
+if [ -n "$OPT" ] && [ -n "$CLANG" ] && [ -x ./afl-c11-pass.so ]; then
+    "$CLANG" -O0 -Xclang -disable-O0-optnone -S -emit-llvm "$SRC" \
         -o "$TEMP_DIR/pre.ll" >/dev/null 2>&1
     "$OPT" -load-pass-plugin=./afl-c11-pass.so -passes=c11-instr -S \
         "$TEMP_DIR/pre.ll" -o "$TEMP_DIR/post.ll" 2>/dev/null
@@ -76,7 +77,7 @@ if [ -n "$OPT" ] && [ -x ./afl-c11-pass.so ]; then
         bad "C11 inserts its comparison" "c11_gt not found after c11-instr"
     fi
 else
-    skip "C11 inserts its comparison" "opt or pass .so missing"
+    skip "C11 inserts its comparison" "opt, clang or pass .so missing"
 fi
 
 # --- 1. laf must not split the C11 icmp -------------------------------------
@@ -119,7 +120,7 @@ fi
 # --- 4. LTO must not put a guard on the artificial block --------------------
 if [ -x ./afl-clang-lto ] && [ -n "$LLVMDIS" ]; then
     AFL_LLVM_C11=1 ./afl-clang-lto -O2 "$SRC" -o "$TEMP_DIR/lto.bc" \
-        -Wl,--lto-emit-llvm >/dev/null 2>&1
+        -Wl,--plugin-opt=emit-llvm >/dev/null 2>&1
     "$LLVMDIS" "$TEMP_DIR/lto.bc" -o "$TEMP_DIR/lto.ll" 2>/dev/null
     blk=$(artificial_block "$TEMP_DIR/lto.ll")
     if [ -z "$blk" ]; then

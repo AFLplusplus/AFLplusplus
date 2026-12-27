@@ -1110,7 +1110,7 @@ size_t SplitComparesTransform::splitFPCompares(Module &M) {
     /* Treat -0.0 as equal to +0.0, that is for -0.0 make it +0.0 */
     Instruction             *b_op0, *b_op1;
     Instruction             *isMzero_op0, *isMzero_op1;
-    const unsigned long long MinusZero = 1UL << (sizeInBits - 1U);
+    const unsigned long long MinusZero = 1ULL << (sizeInBits - 1U);
     const unsigned long long PlusZero = 0;
 
     isMzero_op0 = CmpInst::Create(Instruction::ICmp, CmpInst::ICMP_EQ, bpre_op0,

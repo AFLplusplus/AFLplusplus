@@ -170,7 +170,7 @@ static inline u8 anything_set(void) {
 
 static void at_exit_handler(void) {
 
-  unlink(fsrv.out_file);                                   /* Ignore errors */
+  if (fsrv.out_file) unlink(fsrv.out_file);                /* Ignore errors */
   afl_shm_deinit_all();
 
 }

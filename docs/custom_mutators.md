@@ -51,6 +51,8 @@ unsigned int afl_custom_fuzz_count(void *data, const unsigned char *buf, size_t 
 void afl_custom_splice_optout(void *data);
 size_t afl_custom_fuzz(void *data, unsigned char *buf, size_t buf_size, unsigned char **out_buf, unsigned char *add_buf, size_t add_buf_size, size_t max_size);
 const char *afl_custom_describe(void *data, size_t max_description_len);
+unsigned char afl_custom_describe_state(void *data, const unsigned char *buf, size_t buf_size, unsigned int *ops, unsigned int *state_id);
+unsigned int afl_custom_describe_state_ops(void *data, const unsigned char *buf, size_t buf_size, unsigned int *offsets, unsigned int max_ops);
 size_t afl_custom_post_process(void *data, unsigned char *buf, size_t buf_size, unsigned char **out_buf);
 int afl_custom_init_trim(void *data, unsigned char *buf, size_t buf_size);
 size_t afl_custom_trim(void *data, unsigned char **out_buf);
@@ -220,6 +222,33 @@ def deinit():  # optional for Python
 
     The last method to be called, deinitializing the state.
 
+- `describe_state` (optional):
+
+    Report how many operations an input performs. This is called when a queue
+    entry is calibrated and again after it was trimmed. Set `ops` and return 1, or
+    return 0 if this is not known. `state_id` is currently not used.
+
+    The deep-input shelf (`-Jd`, see
+    [fuzzing_stateful_targets.md](fuzzing_stateful_targets.md)) uses this number,
+    and it is shown as `plugin_ops_avg` and `plugin_ops_max` in `fuzzer_stats`.
+
+    Compare the number with what your harness really executes, a wrong one is worse
+    than none. For a template see `custom_mutators/describe_state_template/`.
+
+- `describe_state_ops` (optional):
+
+    Report where each operation of an input starts: `offsets[i]` is the offset of
+    operation `i`, and `offsets[n]` is the end of the last one if there is room for
+    it. Write at most `max_ops` entries but always return the total number of
+    operations, or 0 if this is not known.
+
+    This is used by `-Jb` to measure the first half of an input. Do not implement
+    it if an input cannot be cut after an operation, e.g. because of a checksum or
+    a total length at the start.
+
+    `custom_mutators/state_records/state_records.c` is an example for both
+    functions.
+
 Note that there are also three functions for trimming as described in the next
 section.
 
@@ -380,6 +409,10 @@ afl-fuzz /path/to/program
 
 See [example.c](../custom_mutators/examples/example.c) and
 [example.py](../custom_mutators/examples/example.py).
+
+For stateful targets see
+[state_records](../custom_mutators/state_records/README.md). It mutates a list of
+operations and comes with a record format and an example harness.
 
 ## 5) Other Resources
 

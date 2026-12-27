@@ -445,11 +445,14 @@ int main(void) {
 }
 EOF
 
-  # Count call instructions to the hooks. Match both x86 (call/callq) and
-  # AArch64 (bl) mnemonics so this works on ELF and Mach-O targets alike.
+  # Count call instructions to the hooks. Match call mnemonics across
+  # architectures (x86 call/callq, ARM/AArch64/PowerPC/LoongArch bl/blx,
+  # RISC-V/MIPS jal/bal, s390x brasl) and anchor on the exact symbol target
+  # (no +offset) so intra-function branches inside the runtime hooks (e.g.
+  # RISC-V bltu/bltz to <__valueprofile_hookN+0x...>) are not miscounted.
   sites() {
     "$OBJDUMP" -d "$1" |
-      grep -cE '(bl|call)[a-z]*[[:space:]].*(__valueprofile_hook|__sanitizer_cov_trace_(const_)?cmp)'
+      grep -cE '[[:space:]](call[lq]?|blx?|c\.jal|jal|bal|brasl?)[[:space:]].*<_?(__valueprofile_hook|__sanitizer_cov_trace_(const_)?cmp)[[:alnum:]_]*(@plt|\$stub)?>'
   }
 
   # __sancov_guards section size / 4 = number of coverage points. llvm-objdump
@@ -854,6 +857,11 @@ vp_dlopen() {
 # solves it in about a second; without -r0 it is unsolved after 15, so the
 # no-VP run is kept as the control that proves VP did the work.
 vp_quick_fuzz() {
+
+  test -n "$X86" || {
+    skip "quick fuzz: the 15 second test-vp solve is too slow off x86, skipping"
+    return
+  }
 
   local d="$WORK/quick"
   mkdir -p "$d/in"

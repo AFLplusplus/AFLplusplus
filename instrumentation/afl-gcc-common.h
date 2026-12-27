@@ -398,13 +398,9 @@ struct afl_base_pass : gimple_opt_pass {
              * specified in the list. We also allow UNIX-style pattern
              * matching */
 
-            if (source_file.length() >= it->length()) {
+            if (fnmatch(("*" + *it).c_str(), source_file.c_str(), 0) == 0) {
 
-              if (fnmatch(("*" + *it).c_str(), source_file.c_str(), 0) == 0) {
-
-                return false;
-
-              }
+              return false;
 
             }
 
@@ -476,19 +472,15 @@ struct afl_base_pass : gimple_opt_pass {
              * specified in the list. We also allow UNIX-style pattern
              * matching */
 
-            if (source_file.length() >= it->length()) {
+            if (fnmatch(("*" + *it).c_str(), source_file.c_str(), 0) == 0) {
 
-              if (fnmatch(("*" + *it).c_str(), source_file.c_str(), 0) == 0) {
-
-                if (debug)
-                  DEBUGF(
-                      "Function %s is in the allowlist (%s), instrumenting ... "
-                      "\n",
-                      IDENTIFIER_POINTER(DECL_NAME(F->decl)),
-                      source_file.c_str());
-                return true;
-
-              }
+              if (debug)
+                DEBUGF(
+                    "Function %s is in the allowlist (%s), instrumenting ... "
+                    "\n",
+                    IDENTIFIER_POINTER(DECL_NAME(F->decl)),
+                    source_file.c_str());
+              return true;
 
             }
 

@@ -18,9 +18,9 @@ $ECHO "$BLUE[*] Testing: CMPLOG + IJON + BUG combined run and shmem cleanup"
 
 test_shmem() {
 
-  CC=../afl-clang-fast
+  SHMEM_CC=../afl-clang-fast
 
-  test -x "$CC" || {
+  test -x "$SHMEM_CC" || {
     $ECHO "$YELLOW[-] afl-clang-fast not built, skipping"
     INCOMPLETE=1
     return
@@ -50,7 +50,7 @@ test_shmem() {
 
   rm -f test-shmem
   AFL_QUIET=1 AFL_LLVM_CMPLOG=1 AFL_LLVM_IJON=1 AFL_LLVM_BUG_ALLOCSIZE=1 \
-    "$CC" -fsanitize=fuzzer -O0 test-shmem.c -o test-shmem >test-shmem.cc.log 2>&1
+    "$SHMEM_CC" -fsanitize=fuzzer -O0 test-shmem.c -o test-shmem >test-shmem.cc.log 2>&1
   test -x ./test-shmem || {
     $ECHO "$RED[!] compilation of test-shmem.c failed"
     cat test-shmem.cc.log

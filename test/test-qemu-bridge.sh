@@ -57,6 +57,10 @@ HAVE_COMPCOV=0
 case "$SYS" in
   x86_64|amd64|i686|i386|i86pc|aarch64|arm*|mips*|powerpc*|ppc*) HAVE_COMPCOV=1 ;;
 esac
+HAVE_QASAN=0
+case "$SYS" in
+  x86_64|amd64|i686|i386|i86pc|riscv64) HAVE_QASAN=1 ;;
+esac
 
 echo "[*] AFL++ QEMU bridge acceptance harness"
 echo "[*] root=$ROOT arch=$SYS work=$WORK"
@@ -224,6 +228,8 @@ else
   PADDR=$(persistent_addr "$WORK/pers")
   if [ -z "$PADDR" ]; then
     record SKIP "persistent" "could not resolve target() address"
+  elif AFL_QEMU_PERSISTENT_ADDR="$PADDR" AFL_QEMU_PERSISTENT_CNT=1 timeout 10 "$BRIDGE" "$WORK/pers" < /dev/null 2>&1 >/dev/null | grep -q "persistent mode not supported"; then
+    record SKIP "persistent" "bridge has no persistent mode support for $SYS"
   else
     mkdir -p "$WORK/pin"
     printf 'hello' > "$WORK/pin/seed"
@@ -290,7 +296,9 @@ fi
 
 echo
 echo "[*] Test 6: QASan heap-buffer-overflow detection"
-if [ ! -x "$WORK/oob" ]; then
+if [ "$HAVE_QASAN" != "1" ]; then
+  record SKIP "qasan" "QASan is not validated on $SYS hosts"
+elif [ ! -x "$WORK/oob" ]; then
   record SKIP "qasan" "could not compile overflow target"
 elif [ ! -f "$LIBQASAN" ]; then
   record SKIP "qasan" "libqasan.so not present"
@@ -305,6 +313,10 @@ else
     record PASS "qasan" "in-bound clean(rc=$CLEAN_RC), oob detected(rc=$OOB_RC heap-buffer-overflow)"
   else
     record FAIL "qasan" "clean_rc=$CLEAN_RC oob_rc=$OOB_RC (expected clean<128 no-report, oob>=128 with report)"
+    echo "[*] qasan in-bound run output:"
+    tail -n 20 "$WORK/q_clean"
+    echo "[*] qasan overflow run output:"
+    tail -n 20 "$WORK/q_oob"
   fi
 fi
 

@@ -800,12 +800,17 @@ void read_foreign_testcases(afl_state_t *afl, int first) {
 
         struct stat st;
 
+        /* Not every system has d_type in struct dirent (QNX does not);
+           the stat() below filters in that case. */
+#ifdef DT_REG
         if (fn->d_type != DT_REG && fn->d_type != DT_UNKNOWN &&
             fn->d_type != DT_LNK) {
 
           continue;
 
         }
+
+#endif
 
         u8 *fn2 =
             alloc_printf("%s/%s", afl->foreign_syncs[iter].dir, fn->d_name);

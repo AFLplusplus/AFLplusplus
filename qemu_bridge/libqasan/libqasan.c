@@ -31,6 +31,82 @@ struct chunk_struct {
 
 static void *(*__lq_libc_malloc)(size_t);
 static void (*__lq_libc_free)(void *);
+static void *(*__lq_libc_memcpy)(void *, const void *, size_t);
+static void *(*__lq_libc_memmove)(void *, const void *, size_t);
+static void *(*__lq_libc_memset)(void *, int, size_t);
+static int (*__lq_libc_memcmp)(const void *, const void *, size_t);
+
+static void *__libqasan_raw_memcpy(void *dest, const void *src, size_t n)
+{
+    volatile unsigned char *d = dest;
+    const volatile unsigned char *s = src;
+    for (size_t i = 0; i < n; ++i) {
+        d[i] = s[i];
+    }
+    return dest;
+}
+
+static void *__libqasan_raw_memmove(void *dest, const void *src, size_t n)
+{
+    volatile unsigned char *d = dest;
+    const volatile unsigned char *s = src;
+    if (d < s || d >= s + n) {
+        for (size_t i = 0; i < n; ++i) {
+            d[i] = s[i];
+        }
+    } else if (d > s) {
+        for (size_t i = n; i > 0; --i) {
+            d[i - 1] = s[i - 1];
+        }
+    }
+    return dest;
+}
+
+static void *__libqasan_raw_memset(void *s, int c, size_t n)
+{
+    volatile unsigned char *b = s;
+    unsigned char v = (unsigned char)c;
+    for (size_t i = 0; i < n; ++i) {
+        b[i] = v;
+    }
+    return s;
+}
+
+static int __libqasan_raw_memcmp(const void *s1, const void *s2, size_t n)
+{
+    const volatile unsigned char *a = s1;
+    const volatile unsigned char *b = s2;
+    for (size_t i = 0; i < n; ++i) {
+        if (a[i] != b[i]) {
+            return (int)a[i] - (int)b[i];
+        }
+    }
+    return 0;
+}
+
+static void *__libqasan_unchecked_memcpy(void *dest, const void *src, size_t n)
+{
+    if (!n) {
+        return dest;
+    }
+    int state = QASAN_SWAP(QASAN_DISABLED);
+    void *r = __lq_libc_memcpy ? __lq_libc_memcpy(dest, src, n)
+                               : __libqasan_raw_memcpy(dest, src, n);
+    QASAN_SWAP(state);
+    return r;
+}
+
+static void *__libqasan_unchecked_memset(void *s, int c, size_t n)
+{
+    if (!n) {
+        return s;
+    }
+    int state = QASAN_SWAP(QASAN_DISABLED);
+    void *r = __lq_libc_memset ? __lq_libc_memset(s, c, n)
+                               : __libqasan_raw_memset(s, c, n);
+    QASAN_SWAP(state);
+    return r;
+}
 
 #define backend_malloc __lq_libc_malloc
 #define backend_free __lq_libc_free
@@ -91,6 +167,10 @@ void __libqasan_init_malloc(void)
     }
     __lq_libc_malloc = dlsym(RTLD_NEXT, "malloc");
     __lq_libc_free = dlsym(RTLD_NEXT, "free");
+    __lq_libc_memcpy = dlsym(RTLD_NEXT, "memcpy");
+    __lq_libc_memmove = dlsym(RTLD_NEXT, "memmove");
+    __lq_libc_memset = dlsym(RTLD_NEXT, "memset");
+    __lq_libc_memcmp = dlsym(RTLD_NEXT, "memcmp");
     pthread_spin_init(&quarantine_lock, PTHREAD_PROCESS_PRIVATE);
     __libqasan_malloc_initialized = 1;
 }
@@ -141,7 +221,7 @@ void *__libqasan_malloc(size_t size)
         QASAN_POISON((char *)&p[1] + size, REDZONE_SIZE, ASAN_HEAP_RIGHT_RZ);
     }
 
-    __builtin_memset(&p[1], 0xff, size);
+    __libqasan_unchecked_memset(&p[1], 0xff, size);
 
     return &p[1];
 }
@@ -198,7 +278,7 @@ void *__libqasan_calloc(size_t nmemb, size_t size)
     if (!p) {
         return NULL;
     }
-    __builtin_memset(p, 0, size);
+    __libqasan_unchecked_memset(p, 0, size);
     return p;
 }
 
@@ -215,7 +295,10 @@ void *__libqasan_realloc(void *ptr, size_t size)
     if (size < n) {
         n = size;
     }
-    __builtin_memcpy(p, ptr, n);
+    if (n) {
+        QASAN_LOAD(ptr, n);
+        __libqasan_unchecked_memcpy(p, ptr, n);
+    }
     __libqasan_free(ptr);
     return p;
 }
@@ -262,7 +345,7 @@ int __libqasan_posix_memalign(void **ptr, size_t align, size_t len)
         QASAN_POISON(data + len, REDZONE_SIZE, ASAN_HEAP_RIGHT_RZ);
     }
 
-    __builtin_memset(data, 0xff, len);
+    __libqasan_unchecked_memset(data, 0xff, len);
 
     *ptr = data;
     return 0;
@@ -328,6 +411,58 @@ void *valloc(size_t len)
 size_t malloc_usable_size(void *ptr)
 {
     return __libqasan_malloc_usable_size(ptr);
+}
+
+void *memcpy(void *dest, const void *src, size_t n)
+{
+    if (!n) {
+        return dest;
+    }
+    QASAN_LOAD(src, n);
+    QASAN_STORE(dest, n);
+    return __libqasan_unchecked_memcpy(dest, src, n);
+}
+
+void *mempcpy(void *dest, const void *src, size_t n)
+{
+    return (char *)memcpy(dest, src, n) + n;
+}
+
+void *memmove(void *dest, const void *src, size_t n)
+{
+    if (!n) {
+        return dest;
+    }
+    QASAN_LOAD(src, n);
+    QASAN_STORE(dest, n);
+    int state = QASAN_SWAP(QASAN_DISABLED);
+    void *r = __lq_libc_memmove ? __lq_libc_memmove(dest, src, n)
+                                : __libqasan_raw_memmove(dest, src, n);
+    QASAN_SWAP(state);
+    return r;
+}
+
+void *memset(void *s, int c, size_t n)
+{
+    if (!n) {
+        return s;
+    }
+    QASAN_STORE(s, n);
+    return __libqasan_unchecked_memset(s, c, n);
+}
+
+int memcmp(const void *s1, const void *s2, size_t n)
+{
+    if (!n) {
+        return 0;
+    }
+    QASAN_LOAD(s1, n);
+    QASAN_LOAD(s2, n);
+    int state = QASAN_SWAP(QASAN_DISABLED);
+    int r = __lq_libc_memcmp ? __lq_libc_memcmp(s1, s2, n)
+                             : __libqasan_raw_memcmp(s1, s2, n);
+    QASAN_SWAP(state);
+    return r;
 }
 
 ssize_t read(int fd, void *buf, size_t count)

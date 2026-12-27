@@ -30,7 +30,7 @@ void insertArray(Array *a, int state, char *symbol, size_t symbol_len,
   terminal *term_ptr;
   if (a->used == a->size) {
 
-    a->size = a->size * sizeof(terminal);
+    a->size = a->size * 2;
     a->start = (terminal *)realloc(a->start, a->size * sizeof(terminal));
 
   }
@@ -157,17 +157,17 @@ u8 *unparse_walk(Array *input) {
   terminal *term_ptr;
   int       offset = 0;
   u8       *unparsed = (u8 *)malloc(input->inputlen + 1);
-  term_ptr = &input->start[offset];
-  strcpy(unparsed, term_ptr->symbol);
-  offset += 1;
+  u8       *end = unparsed;
   while (offset < input->used) {
 
     term_ptr = &input->start[offset];
-    strcat(unparsed, term_ptr->symbol);
+    memcpy(end, term_ptr->symbol, term_ptr->symbol_len);
+    end += term_ptr->symbol_len;
     offset += 1;
 
   }
 
+  *end = '\0';
   return unparsed;
 
 }
@@ -265,12 +265,14 @@ Array *read_input(state *pda, u8 *fn) {
   return res;
 
 }
+
 afl_state_t *global_afl = NULL;
 
-int init_state  = 0;
-int curr_state  = 0;
-int final_state = 0;
-int numstates   = 0;
+int    init_state = 0;
+int    curr_state = 0;
+int    final_state = 0;
+int    numstates = 0;
 state *pda = NULL;
 
 SpliceCand potential[SPLICE_CORPUS] = {0};
+

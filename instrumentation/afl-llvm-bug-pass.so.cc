@@ -2506,11 +2506,10 @@ static Value *inferBufferSizeValueImpl(Value *V, IRBuilder<> &B,
       // Saturate the constant fold too: arrSize * eltBytes overflowing
       // i64 would otherwise wrap silently to a tiny size and trip a
       // bogus SIZEFILL abort.
-      __uint128_t prod =
-          (__uint128_t)Cst->getZExtValue() * (__uint128_t)eltBytes;
-      if (prod > (__uint128_t)UINT64_MAX)
+      uint64_t prod;
+      if (__builtin_mul_overflow(Cst->getZExtValue(), eltBytes, &prod))
         return ConstantInt::get(I64, UINT64_MAX);
-      return ConstantInt::get(I64, (uint64_t)prod);
+      return ConstantInt::get(I64, prod);
 
     }
 
@@ -3268,9 +3267,7 @@ bool runSlackMode(Module &M, ModuleAnalysisManager &, const BugPassState &S) {
         if (!EV->getType()->isIntegerTy(1)) continue;
         IRBuilder<> B(EV->getNextNode());
         inheritDebugLoc(B, EV);
-        Value   *u64_max = ConstantInt::get(I64, (uint64_t)-1);
-        Value   *zero = ConstantInt::get(I64, 0);
-        Value   *slack = B.CreateSelect(EV, zero, u64_max);
+        Value   *slack = B.CreateSExt(B.CreateNot(EV), I64);
         uint32_t id = siteSlotId(func_name, site_idx++, BUG_MODE_SALT_SLACK);
         B.CreateCall(slackHook, {ConstantInt::get(I32, id), slack});
         ++sites;

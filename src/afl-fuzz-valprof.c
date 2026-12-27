@@ -29,6 +29,7 @@
 #include "afl-fuzz.h"
 #include "value-profile.h"
 #include <assert.h>
+#include <limits.h>
 
 static inline const char *vp_entry_basename(const struct queue_entry *q) {
 

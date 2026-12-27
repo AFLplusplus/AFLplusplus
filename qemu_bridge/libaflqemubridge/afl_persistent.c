@@ -27,6 +27,11 @@
 #define AFL_SP_REG 4
 #define AFL_PC_REG 8
 #define AFL_PERSISTENT_SUPPORTED 1
+#elif defined(TARGET_RISCV)
+#define AFL_LR_REG 1
+#define AFL_SP_REG 2
+#define AFL_PC_REG 32
+#define AFL_PERSISTENT_SUPPORTED 1
 #else
 #define AFL_PERSISTENT_SUPPORTED 0
 #endif
@@ -239,12 +244,21 @@ static void afl_persistent_restore_memory(CPUState *cpu)
 static void afl_persistent_patch_retaddr(CPUState *cpu)
 {
 #if AFL_PERSISTENT_SUPPORTED
+#ifdef AFL_LR_REG
+    if (afl_persistent_retaddr_offset == 0) {
+        uint8_t lrbuf[32];
+        memset(lrbuf, 0, sizeof(lrbuf));
+        memcpy(lrbuf, &afl_persistent_addr, sizeof(afl_persistent_addr));
+        libafl_qemu_write_reg(cpu, AFL_LR_REG, lrbuf);
+        return;
+    }
+#endif
     uint64_t sp = 0;
     if (!afl_read_sp(cpu, &sp)) {
         return;
     }
     uint64_t target = sp + afl_persistent_retaddr_offset;
-#if defined(TARGET_X86_64)
+#if defined(TARGET_X86_64) || defined(TARGET_RISCV64)
     uint64_t val = afl_persistent_addr;
     memcpy(g2h(cpu, target), &val, sizeof(val));
 #else

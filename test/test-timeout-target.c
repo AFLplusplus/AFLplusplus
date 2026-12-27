@@ -7,7 +7,23 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
+
+#ifndef MAP_ANON
+  #define MAP_ANON MAP_ANONYMOUS
+#endif
+
+static unsigned int  q_fallback;
+static unsigned int *q_counter = &q_fallback;
+
+__attribute__((constructor(200))) static void init_q_counter(void) {
+
+  void *p = mmap(NULL, sizeof(*q_counter), PROT_READ | PROT_WRITE,
+                 MAP_SHARED | MAP_ANON, -1, 0);
+  if (p != MAP_FAILED) { q_counter = (unsigned int *)p; }
+
+}
 
 int main(int argc, char **argv) {
 
@@ -31,7 +47,11 @@ int main(int argc, char **argv) {
 
   }
 
-  if (buf[0] == 'Q') { return (int)(getpid() & 1) * 9; }
+  if (buf[0] == 'Q') {
+
+    return (int)(__atomic_fetch_add(q_counter, 1, __ATOMIC_RELAXED) & 1) * 9;
+
+  }
 
   if (buf[0] == 'S') {
 

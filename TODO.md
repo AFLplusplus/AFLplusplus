@@ -34,6 +34,13 @@
 
 ## Further down the road
 
+Snapshot pool for state fuzzing (`-J`):
+ - keep several forked children that are stopped after different prefixes of an
+   input, and fork the next run from the one that matches the new input. Then
+   only the changed operations have to be executed.
+ - only makes sense if the prefix is expensive, check `cost_prefix_pct` from
+   `-Jb`. utils/pool_probe has tools to measure this.
+
 QEMU mode/FRIDA mode:
  - non colliding instrumentation (done for qemu! frida todo)
  - rename qemu specific envs to AFL_QEMU (AFL_ENTRYPOINT, AFL_CODE_START/END,
