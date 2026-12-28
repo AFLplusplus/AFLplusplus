@@ -4,7 +4,7 @@
 
 Release version: [5.05c](https://github.com/AFLplusplus/AFLplusplus/releases)
 
-GitHub version: 5.05c
+GitHub version: 5.06a
 
 Repository:
 [https://github.com/AFLplusplus/AFLplusplus](https://github.com/AFLplusplus/AFLplusplus)

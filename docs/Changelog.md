@@ -3,6 +3,10 @@
   This is the list of all noteworthy changes made in every public
   release of the tool. See README.md for the general instruction manual.
 
+### Version ++5.06a (dev)
+  - ...
+
+
 ### Version ++5.05c (release)
   ! new state fuzzing mode `-J` for stateful targets (protocols, databases,
     filesystems), see docs/fuzzing_stateful_targets.md
