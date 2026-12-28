@@ -1579,6 +1579,92 @@ static void test_runtime_trim_guard_preserve_and_regress(void **state) {
 
 }
 
+static void test_runtime_trim_guard_stale_after_suppressed_exec(void **state) {
+
+  (void)state;
+
+  afl_state_t        afl;
+  struct queue_entry q;
+  vp_map_t          *vp;
+  vp_trim_guard_t   *guard;
+  u32                site = 41;
+  size_t             idx0, idx1;
+
+  memset(&afl, 0, sizeof(afl));
+  memset(&q, 0, sizeof(q));
+  vp = calloc(1, sizeof(vp_map_t));
+  assert_non_null(vp);
+
+  afl.value_profile_mode = 1;
+  afl.value_profile_active = 1;
+  afl.fsrv.use_value_profile = 1;
+  afl.shm.vp_map = vp;
+  setup_vp_frontier(&afl);
+
+  q.vp_ref_cnt = 2;
+  q.vp_unresolved_ref_cnt = 2;
+  q.exec_us = 3;
+  q.len = 9;
+  idx0 = vp_test_frontier_idx(site, 0);
+  idx1 = vp_test_frontier_idx(site, 1);
+  afl.vp_frontier[idx0].owner = &q;
+  afl.vp_frontier[idx0].dist = 5;
+  afl.vp_frontier[idx1].owner = &q;
+  afl.vp_frontier[idx1].dist = 7;
+
+  vp->enabled = 1;
+  vp->exec_id = 4;
+  vp->filter_mode = VP_FILTER_FOCUS;
+  vp_test_init_direct_site(&vp->site[site], vp->exec_id);
+  vp->site[site].touched_mask = 0x3;
+  vp->site[site].slots[0].best_dist = 4;
+  vp->site[site].slots[1].best_dist = 7;
+
+  guard = vp_trim_guard_init(&afl, &q);
+  assert_non_null(guard);
+
+  /* Mimic calibration failing while VP collection is suppressed, leaving
+     vp->enabled == 0 even though value_profile_active is still 1. */
+  afl.value_profile_suppressed = 1;
+  vp_prepare_exec(&afl, &afl.fsrv);
+  afl.value_profile_suppressed = 0;
+  assert_int_equal(vp->enabled, 0);
+
+  /* before_exec must still sandbox and clear the site before vp_prepare_exec
+     re-enables runtime collection and bumps exec_id. */
+  vp_trim_guard_before_exec(guard);
+  assert_int_equal(vp->filter_mode, VP_FILTER_STRICT);
+  assert_int_equal(vp->site[site].exec_seen, 0);
+  assert_int_equal(vp->site[site].touched_mask, 0);
+
+  vp_prepare_exec(&afl, &afl.fsrv);
+  assert_int_equal(vp->enabled, 1);
+  assert_int_equal(vp->exec_id, 5);
+
+  /* Mutant never hits site 41: guard must reject the trim. */
+  assert_false(vp_trim_guard_preserved(guard));
+  vp_trim_guard_after_exec(guard);
+  assert_int_equal(vp->filter_mode, VP_FILTER_OFF);
+  assert_int_equal(vp->site[site].exec_seen, 4);
+  assert_int_equal(vp->site[site].touched_mask, 0x3);
+
+  /* Even if a site carries a stale exec_seen from an earlier exec_id,
+     vp_trim_guard_preserved() must not accept it. */
+  vp_trim_guard_before_exec(guard);
+  vp_prepare_exec(&afl, &afl.fsrv);
+  vp_test_init_direct_site(&vp->site[site], vp->exec_id - 1);
+  vp->site[site].touched_mask = 0x3;
+  vp->site[site].slots[0].best_dist = 4;
+  vp->site[site].slots[1].best_dist = 7;
+  assert_false(vp_trim_guard_preserved(guard));
+  vp_trim_guard_after_exec(guard);
+
+  vp_trim_guard_destroy(guard);
+  free_vp_frontier(&afl);
+  free(vp);
+
+}
+
 static void test_focus_retires_solved_and_never_owning_sites(void **state) {
 
   (void)state;
@@ -1872,6 +1958,7 @@ int main(int argc, char **argv) {
           test_l1_favoring_uses_unresolved_refs_and_skips_disabled),
       cmocka_unit_test(test_runtime_observe_helper_resets_and_restores_sites),
       cmocka_unit_test(test_runtime_trim_guard_preserve_and_regress),
+      cmocka_unit_test(test_runtime_trim_guard_stale_after_suppressed_exec),
       cmocka_unit_test(test_focus_retires_solved_and_never_owning_sites),
       cmocka_unit_test(test_partial_ordinal_site_is_not_solved),
       cmocka_unit_test(test_retired_heavy_map_keeps_filtering),
