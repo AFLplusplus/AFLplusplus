@@ -240,7 +240,10 @@ u8 vp_runtime_observe_begin(afl_state_t *afl, const u16 *site_ids, u32 site_cnt,
                             vp_site_t *saved_sites) {
 
   vp_map_t *vp = afl ? afl->shm.vp_map : NULL;
-  if (unlikely(!vp || !vp->enabled || !site_ids || !site_cnt || !saved_sites))
+  u8        vp_will_enable =
+      (u8)(afl && afl->value_profile_active && !afl->value_profile_suppressed);
+  if (unlikely(!vp || (!vp->enabled && !vp_will_enable) || !site_ids ||
+               !site_cnt || !saved_sites))
     return 0;
 
   for (u32 i = 0; i < site_cnt; ++i) {
@@ -997,13 +1000,16 @@ static inline u8 vp_trim_guard_eval_runtime(vp_trim_guard_t *guard) {
 
   afl_state_t *afl = guard->afl;
   vp_map_t    *vp = afl->shm.vp_map;
-  if (unlikely(!vp || !vp->enabled)) return 0;
+  if (unlikely(!vp || !vp->enabled || !guard->runtime_sandboxed)) return 0;
 
   for (u32 i = 0; i < guard->site_cnt; ++i) {
 
-    u32                         site_id = guard->site_ids[i];
+    u32        site_id = guard->site_ids[i];
+    vp_site_t *site = &vp->site[site_id];
+    if (site->exec_seen != vp->exec_id) continue;
+
     vp_runtime_candidate_iter_t it;
-    vp_runtime_candidate_iter_init(&it, &vp->site[site_id]);
+    vp_runtime_candidate_iter_init(&it, site);
     u16 slot_rel;
     u32 dist;
 
