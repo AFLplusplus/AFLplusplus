@@ -16,6 +16,7 @@ concurrency:
 jobs:
   check-compiler-passes-old:
     runs-on: ubuntu-22.04
+    timeout-minutes: 90
     strategy:
       matrix:
         version: [14, 15]
@@ -46,6 +47,7 @@ jobs:
         run: sudo -E ./afl-system-config; make NO_QEMU=1 NO_UNICORN=1 NO_FRIDA=1 NO_NYX=1 LLVM_CONFIG=llvm-config-${{ matrix.version }} tests
   check-compiler-passes-new:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     strategy:
       matrix:
         version: [16, 17, 18, 19, 20, 21]
@@ -94,6 +96,7 @@ jobs:
             gcc: 14
             llvm: 18
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     env:
       AFL_SKIP_CPUFREQ: 1
       AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES: 1
@@ -126,6 +129,7 @@ jobs:
 
   linux:
     runs-on: "${{ matrix.os }}"
+    timeout-minutes: 90
     strategy:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -150,6 +154,7 @@ jobs:
         run: sudo -E ./afl-system-config; make NO_NYX=1 LLVM_CONFIG=llvm-config-15 tests
   macos:
     runs-on: macOS-latest
+    timeout-minutes: 90
     env:
       AFL_MAP_SIZE: 65536
       AFL_SKIP_CPUFREQ: 1

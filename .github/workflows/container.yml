@@ -45,6 +45,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }},ignore-error=true
           build-args: |
             TEST_BUILD=1
+      - name: Configure runner
+        run: sudo -E ./afl-system-config
       - name: Test
         run: >
           docker run --rm aflplusplus:test bash -c "
