@@ -199,7 +199,7 @@ for j in `find . -maxdepth 2 -iname fuzzer_setup | sort`; do
     
     IS_STARTING=
     IS_DEAD=
-    sed 's/^command_line.*$/_skip:1/;s/[ ]*:[ ]*/="/;s/$/"/' "$i" >"$TMP"
+    sed 's/^command_line.*$/_skip:1/;s/["\\$`]/\\&/g;s/[ ]*:[ ]*/="/;s/$/"/' "$i" >"$TMP"
     . "$TMP"
     DIRECTORY=$DIR
     DIR=${DIR##*/}
