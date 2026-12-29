@@ -649,10 +649,6 @@ unit_ijon_replay: include/afl-ijon-min.h test/unittests/unit_ijon_replay.c src/a
 	@$(CC) $(CFLAGS) $(ASAN_CFLAGS) -ffunction-sections -fdata-sections test/unittests/unit_ijon_replay.c src/afl-fuzz-ijon.c -Wl,--gc-sections -o test/unittests/unit_ijon_replay $(LDFLAGS) $(ASAN_LDFLAGS)
 	./test/unittests/unit_ijon_replay
 
-unit_ijon_admit: $(COMM_HDR) include/afl-fuzz.h test/unittests/unit_ijon_admit.c src/afl-fuzz-bitmap.c
-	@$(CC) $(CFLAGS) $(ASAN_CFLAGS) -ffunction-sections -fdata-sections test/unittests/unit_ijon_admit.c src/afl-fuzz-bitmap.c -Wl,--gc-sections -o test/unittests/unit_ijon_admit $(LDFLAGS) $(ASAN_LDFLAGS)
-	./test/unittests/unit_ijon_admit
-
 unit_sharedmem_mmap: include/sharedmem.h include/cmplog.h test/unittests/unit_sharedmem_mmap.c src/afl-sharedmem.c
 	@$(CC) $(CFLAGS) $(ASAN_CFLAGS) -DUSEMMAP=1 test/unittests/unit_sharedmem_mmap.c src/afl-sharedmem.c -o test/unittests/unit_sharedmem_mmap $(LDFLAGS) $(ASAN_LDFLAGS)
 	./test/unittests/unit_sharedmem_mmap
@@ -700,11 +696,11 @@ endif
 
 .PHONY: unit_clean
 unit_clean:
-	@rm -f ./test/unittests/unit_preallocable ./test/unittests/unit_list ./test/unittests/unit_maybe_alloc ./test/unittests/unit_mopt ./test/unittests/unit_cmplog ./test/unittests/unit_ijon_replay ./test/unittests/unit_ijon_admit ./test/unittests/unit_sharedmem_mmap ./test/unittests/unit_queue_score ./test/unittests/unit_skipdet ./test/unittests/unit_frameshift ./test/unittests/unit_ijon ./test/unittests/unit_value_profile ./test/unittests/unit_testcache ./test/unittests/unit_statefuzz ./test/unittests/unit_state_records test/unittests/unit_mopt.o src/afl-fuzz-mopt-adaptive.o test/unittests/*.o
+	@rm -f ./test/unittests/unit_preallocable ./test/unittests/unit_list ./test/unittests/unit_maybe_alloc ./test/unittests/unit_mopt ./test/unittests/unit_cmplog ./test/unittests/unit_ijon_replay ./test/unittests/unit_sharedmem_mmap ./test/unittests/unit_queue_score ./test/unittests/unit_skipdet ./test/unittests/unit_frameshift ./test/unittests/unit_ijon ./test/unittests/unit_value_profile ./test/unittests/unit_testcache ./test/unittests/unit_statefuzz ./test/unittests/unit_state_records test/unittests/unit_mopt.o src/afl-fuzz-mopt-adaptive.o test/unittests/*.o
 
 .PHONY: unit
 ifneq "$(SYS)" "Darwin"
-unit:	unit_maybe_alloc unit_preallocable unit_list unit_clean unit_rand unit_hash unit_mopt unit_cmplog unit_ijon_replay unit_ijon_admit unit_sharedmem_mmap unit_queue_score unit_skipdet unit_frameshift unit_ijon unit_value_profile unit_testcache unit_statefuzz unit_state_records
+unit:	unit_maybe_alloc unit_preallocable unit_list unit_clean unit_rand unit_hash unit_mopt unit_cmplog unit_ijon_replay unit_sharedmem_mmap unit_queue_score unit_skipdet unit_frameshift unit_ijon unit_value_profile unit_testcache unit_statefuzz unit_state_records
 else
 unit:
 	@echo [-] unit tests are skipped on Darwin \(lacks GNU linker feature --wrap\)

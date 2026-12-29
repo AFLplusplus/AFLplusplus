@@ -351,7 +351,7 @@ inline u8 has_new_bits(afl_state_t *afl, u8 *virgin_map) {
 
     u8 cov = has_new_bits_words(afl, virgin_map, 0, cov_words);
 
-    if (unlikely(afl->ijon_admit_off) && !cov) {
+    if (unlikely(afl->ijon_admit_off) && likely(!cov)) {
 
       afl->ijon_only_new = 0;
       ret = 0;
