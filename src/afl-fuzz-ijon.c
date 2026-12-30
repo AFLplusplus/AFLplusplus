@@ -604,7 +604,8 @@ void ijon_update_max_dynamic(ijon_min_state          *self,
 
     u64 cur = shared->ijon_max_area[i];
 
-    if (self->persisted[i]) {
+    if (self->persisted[i] &&
+        likely(!(afl_ijon_retire_max && cur == UINT64_MAX))) {
 
       if (cur > self->max_map[i]) { self->max_map[i] = cur; }
       continue;
@@ -627,6 +628,7 @@ void ijon_update_max_dynamic(ijon_min_state          *self,
 
       self->max_map[i] = UINT64_MAX;
       self->infos[i]->len = 0;
+      self->persisted[i] = 0;
       self->num_updates++;
 
       continue;
