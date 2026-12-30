@@ -52,8 +52,26 @@ Build variables:
 - `QEMU_LD_PREFIX` — library path for foreign-architecture binaries (e.g.
   running an arm64 binary on x86_64).
 
+Every build is also kept as `afl-qemu-trace-<CPU_TARGET>` (for example
+`afl-qemu-trace-i386` and `afl-qemu-trace-x86_64`), so building for another
+architecture does not lose the earlier one. When `-Q` is given, afl-fuzz and
+the related utilities look at the ELF header of the target and use the
+`afl-qemu-trace-<CPU_TARGET>` that matches it, falling back to `afl-qemu-trace`
+if there is none. This lets you fuzz 32-bit and 64-bit targets side by side:
+
+```
+make
+cd qemu_mode
+./build_qemu_support.sh
+CPU_TARGET=i386 ./build_qemu_support.sh
+cd ..
+afl-fuzz -Q -i in -o out32 -- ./target32
+afl-fuzz -Q -i in -o out64 -- ./target64
+```
+
 If you want the QEMU helper installed system-wide, build it before running
-`make install` in the parent directory.
+`make install` in the parent directory. This installs `afl-qemu-trace` and all
+the `afl-qemu-trace-<CPU_TARGET>` builds.
 
 When targeting i386, the forkserver handshake can fail on some binaries due to a
 lack of reserved memory. Work around it with:
@@ -270,9 +288,10 @@ don't match.
 - `AFL_QEMU_MODE` — choose the QEMU backend binary. `AFL_QEMU_MODE=bridge`
   forces `afl-qemu-bridge`; `AFL_QEMU_MODE=trace` (alias `qemuafl`) forces this
   `afl-qemu-trace`. When unset, afl-fuzz uses `afl-qemu-trace` if present and
-  falls back to `afl-qemu-bridge`. The full path of the selected binary is
-  printed at start-up. This applies to afl-fuzz, afl-showmap, afl-tmin,
-  afl-analyze, and afl-cmin alike.
+  falls back to `afl-qemu-bridge`. An `afl-qemu-trace-<CPU_TARGET>` that
+  matches the architecture of the target is preferred over `afl-qemu-trace`.
+  The full path of the selected binary is printed at start-up. This applies to
+  afl-fuzz, afl-showmap, afl-tmin, afl-analyze, and afl-cmin alike.
 - `AFL_QEMU_FORCE_DFL` — make QEMU ignore the target's registered signal
   handlers.
 - `AFL_QEMU_DEBUG_MAPS` — print the target's memory layout after loading (pair
