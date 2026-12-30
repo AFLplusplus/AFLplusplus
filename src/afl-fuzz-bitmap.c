@@ -350,10 +350,20 @@ inline u8 has_new_bits(afl_state_t *afl, u8 *virgin_map) {
       likely(virgin_map == afl->virgin_bits)) {
 
     u8 cov = has_new_bits_words(afl, virgin_map, 0, cov_words);
-    u8 ijon = has_new_bits_words(afl, virgin_map, cov_words, words);
 
-    afl->ijon_only_new = (u8)(!cov && ijon);
-    ret = MAX(cov, ijon);
+    if (unlikely(afl->ijon_admit_off) && likely(!cov)) {
+
+      afl->ijon_only_new = 0;
+      ret = 0;
+
+    } else {
+
+      u8 ijon = has_new_bits_words(afl, virgin_map, cov_words, words);
+
+      afl->ijon_only_new = (u8)(!cov && ijon);
+      ret = MAX(cov, ijon);
+
+    }
 
   } else {
 
