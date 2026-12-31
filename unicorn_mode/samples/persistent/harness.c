@@ -152,7 +152,7 @@ static bool place_input_callback(
     uc_mem_write(uc, INPUT_LOCATION + INPUT_OFFSET, input, input_len);
 
     // store input_len for the faux strlen hook
-    current_input_len = input_len;
+    current_input_len = strlen(input);
 
     return true;
 }
