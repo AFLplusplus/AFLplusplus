@@ -6190,7 +6190,12 @@ void ijon_max_until(uint32_t addr, u64 val, u64 limit) {
 
 void ijon_set(uint32_t loc_addr, uint32_t val) {
 
-  if (unlikely(!__afl_ijon_enabled)) return;
+  if (unlikely(!__afl_ijon_enabled || !__afl_ijon_map_increased ||
+               __afl_set_map_size < MAP_SIZE_IJON_MAP || !__afl_area_ptr)) {
+
+    return;
+
+  }
 
   // ORIGINAL IJON APPROACH: XOR location hash with value to create unique
   // coverage point This follows the original:
@@ -6198,13 +6203,18 @@ void ijon_set(uint32_t loc_addr, uint32_t val) {
   u32 combined_hash = loc_addr ^ val;
   u32 coverage_id = combined_hash % MAP_SIZE_IJON_MAP;
 
-  __afl_area_ptr[__afl_cov_map_size + coverage_id] = 1;
+  __afl_area_ptr[(__afl_set_map_size - MAP_SIZE_IJON_MAP) + coverage_id] = 1;
 
 }
 
 void ijon_inc(uint32_t loc_addr, uint32_t val) {
 
-  if (unlikely(!__afl_ijon_enabled)) return;
+  if (unlikely(!__afl_ijon_enabled || !__afl_ijon_map_increased ||
+               __afl_set_map_size < MAP_SIZE_IJON_MAP || !__afl_area_ptr)) {
+
+    return;
+
+  }
 
   // ORIGINAL IJON APPROACH: XOR location hash with value to create unique
   // coverage point This follows the original:
@@ -6215,7 +6225,7 @@ void ijon_inc(uint32_t loc_addr, uint32_t val) {
 
   // Memory-safe: Use actual available shared memory size
   // Use AFL's incremental coverage approach (same as __afl_trace)
-  __afl_area_ptr[__afl_cov_map_size + coverage_id] += 1;
+  __afl_area_ptr[(__afl_set_map_size - MAP_SIZE_IJON_MAP) + coverage_id] += 1;
 
 }
 
