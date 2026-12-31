@@ -265,9 +265,11 @@ typedef struct afl_forkserver {
 
   /* Appended at end-of-struct to avoid shifting offsets for downstream
      consumers linking against an older layout. */
-  bool cmplog_size_derive_requested;    /* -l Z requires target support     */
-  bool supports_allocsize_derive;       /* target reports derive support    */
-  bool use_bug_map;                     /* target reports bug-pass map      */
+  bool   cmplog_size_derive_requested;  /* -l Z requires target support     */
+  bool   supports_allocsize_derive;     /* target reports derive support    */
+  bool   use_bug_map;                   /* target reports bug-pass map      */
+  bool   sticky_forkserver;             /* restart forkserver when it dies  */
+  char **target_argv;                   /* target argv for a restart        */
 
 } afl_forkserver_t;
 
