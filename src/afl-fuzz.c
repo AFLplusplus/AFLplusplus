@@ -3432,6 +3432,17 @@ void afl_load_seeds(afl_state_t *afl) {
       // IJON fastresume: Read the stored map size from the fastresume file
       ZLIBREAD(afl->fr_fd, &stored_map_size, sizeof(stored_map_size),
                "stored_map_size");
+
+      if (stored_map_size != afl->fsrv.map_size ||
+          stored_map_size > afl->map_size) {
+
+        FATAL(
+            "fastresume.bin map size mismatch (stored %u, expected %u); "
+            "cannot perform FAST RESUME",
+            stored_map_size, afl->fsrv.map_size);
+
+      }
+
       ZLIBREAD(afl->fr_fd, afl->virgin_bits, stored_map_size, "virgin_bits");
       ZLIBREAD(afl->fr_fd, afl->virgin_tmout, stored_map_size, "virgin_tmout");
       ZLIBREAD(afl->fr_fd, afl->virgin_crash, stored_map_size, "virgin_crash");
@@ -3447,6 +3458,19 @@ void afl_load_seeds(afl_state_t *afl) {
                "ijon_state");
 
       if (saved_ijon_state.is_initialized) {
+
+        if (saved_ijon_state.map_size != stored_map_size ||
+            saved_ijon_state.real_map_size > stored_map_size ||
+            saved_ijon_state.map_size > afl->map_size ||
+            afl->map_size - saved_ijon_state.map_size < MAP_SIZE_IJON_BYTES) {
+
+          FATAL(
+              "fastresume.bin contains inconsistent IJON map sizes "
+              "(stored %u, ijon map %u, real %u, allocated %u)",
+              stored_map_size, saved_ijon_state.map_size,
+              saved_ijon_state.real_map_size, afl->map_size);
+
+        }
 
         // IJON will be enabled after forkserver handshake confirms capability
 
