@@ -665,6 +665,144 @@ expect_split() {
 expect_split two_modules "modules without IJON_STATE use the state"
 expect_split bits "autostate works with bitfields"
 
+cat > "${WORKDIR}/ijon_set_state.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+
+void ijon_set(uint32_t loc_addr, uint32_t val);
+void ijon_inc(uint32_t loc_addr, uint32_t val);
+
+int main(void) {
+
+  int c = getchar();
+
+  if (c == 'A') {
+
+    ijon_set(0x10001U, 0x10000U);
+    ijon_inc(0x10002U, 0x10000U);
+
+  }
+
+  return 0;
+
+}
+EOF
+
+(
+
+  export AFL_LLVM_IJON=1 AFL_LLVM_IJON_STATE_MAX=4
+  build ijon_set_state "${WORKDIR}/ijon_set_state.c"
+
+) || exit 1
+
+SET_TOTAL="$(AFL_DUMP_MAP_SIZE=1 "${WORKDIR}/ijon_set_state" 2>/dev/null)"
+SET_END=$(( ${SET_TOTAL:-0} - 4096 ))
+SET_BASE=$((SET_END - 65536))
+SET_COV=$((SET_BASE / 5))
+
+printf 'A' | "${ROOT_DIR}/afl-showmap" -q -o "${WORKDIR}/map_ijon_set" \
+  -- "${WORKDIR}/ijon_set_state" > /dev/null 2>&1
+
+STATE_DIRTY="$(awk -F: -v lo="${SET_COV}" -v hi="${SET_BASE}" \
+  '($1 + 0) >= lo && ($1 + 0) < hi { n++ } END { print n + 0 }' \
+  "${WORKDIR}/map_ijon_set")"
+SET_HITS="$(awk -F: -v lo="${SET_BASE}" -v hi="${SET_END}" \
+  '($1 + 0) >= lo && ($1 + 0) < hi { n++ } END { print n + 0 }' \
+  "${WORKDIR}/map_ijon_set")"
+
+if [ "${SET_TOTAL:-0}" -gt 69632 ] && [ "${SET_COV}" -gt 0 ] && \
+   [ "${STATE_DIRTY}" -eq 0 ] && [ "${SET_HITS}" -eq 2 ]; then
+
+  ok "IJON_SET/IJON_INC write to dedicated region with AFL_LLVM_IJON_STATE_MAX"
+
+else
+
+  fail "IJON_SET/IJON_INC region mismatch (total=${SET_TOTAL}, cov=${SET_COV}, base=${SET_BASE}, state_dirty=${STATE_DIRTY}, set_hits=${SET_HITS})"
+
+fi
+
+SET_PARTS="$(AFL_DUMP_MAP_SIZE=1 "${WORKDIR}/ijon_set_state" 2>&1 >/dev/null)"
+
+if [ "${SET_PARTS}" = "${SET_TOTAL} = coverage ${SET_COV} * 5 states + ijon 65536 + ijon max 4096" ]; then
+
+  ok "AFL_DUMP_MAP_SIZE shows the state maps"
+
+else
+
+  fail "AFL_DUMP_MAP_SIZE breakdown is wrong: ${SET_PARTS}"
+
+fi
+
+cat > "${WORKDIR}/ijon_early.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+
+void ijon_set(uint32_t loc_addr, uint32_t val);
+void ijon_xor_state(uint32_t val);
+
+static volatile int sink;
+
+#define E1(x) \
+  if (sink == (x)) { sink += 2; }
+#define E4(x) E1(x) E1((x) + 1) E1((x) + 2) E1((x) + 3)
+#define E16(x) E4(x) E4((x) + 4) E4((x) + 8) E4((x) + 12)
+#define E64(x) E16(x) E16((x) + 16) E16((x) + 32) E16((x) + 48)
+#define E256(x) E64(x) E64((x) + 64) E64((x) + 128) E64((x) + 192)
+
+__attribute__((noinline)) static void setup(void) {
+
+  E256(1) E256(257) E256(513) E256(769)
+
+}
+
+__attribute__((constructor(1000))) static void early(void) {
+
+  for (uint32_t i = 0; i < 256; ++i) {
+
+    ijon_xor_state(i);
+    setup();
+
+  }
+
+  ijon_xor_state(0);
+  ijon_set(0x1ffffU, 0x10000U);
+
+}
+
+int main(void) {
+
+  if (getchar() == 'A') { ijon_set(0x1fffeU, 0x10000U); }
+
+  return 0;
+
+}
+EOF
+
+(
+
+  export AFL_LLVM_IJON=1 AFL_LLVM_IJON_STATE_MAX=255
+  build ijon_early "${WORKDIR}/ijon_early.c"
+
+) || exit 1
+
+EARLY_TOTAL="$(AFL_DUMP_MAP_SIZE=1 "${WORKDIR}/ijon_early" 2>/dev/null)"
+EARLY_ID=$(( ${EARLY_TOTAL:-0} - 4096 - 2 ))
+
+printf 'A' | AFL_MAP_SIZE=65536 "${ROOT_DIR}/afl-showmap" -q \
+  -o "${WORKDIR}/map_ijon_early" -- "${WORKDIR}/ijon_early" > /dev/null 2>&1
+EARLY_RC=$?
+
+if [ "${EARLY_RC}" -eq 0 ] && \
+   grep -q "^0*${EARLY_ID}:" "${WORKDIR}/map_ijon_early" 2>/dev/null; then
+
+  ok "IJON before the forkserver works when the map is too small at first"
+
+else
+
+  fail "IJON before the forkserver with a small map: afl-showmap exit code ${EARLY_RC}"
+
+fi
+
 for mask in 0x38 0xc0; do
 
   if grep -q "mask ${mask}," "${WORKDIR}/bits.build"; then

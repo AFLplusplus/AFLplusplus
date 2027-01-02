@@ -49,17 +49,20 @@ typedef struct {
 
 /* SHARED MEMORY LAYOUT
  *
- * cov is the size of the coverage map rounded up to 64:
+ * cov is the size of one coverage map rounded up to 64, and states is
+ * __afl_ijon_state_max + 1 (1 when AFL_LLVM_IJON_STATE_MAX is unset):
  *
- *   [0, cov)                          coverage bitmap, one byte per edge
- *   [cov, cov + IJON_MAP)             IJON_SET / IJON_INC / IJON_STATE
- *   [cov + IJON_MAP, ... + IJON_BYTES) IJON_MAX / IJON_MIN slots, u64 each
+ *   [0, cov * states)                        coverage bitmaps, one per state
+ *   [cov * states, cov * states + IJON_MAP)  IJON_SET / IJON_INC
+ *   [... + IJON_MAP, ... + IJON_BYTES)       IJON_MAX / IJON_MIN slots, u64
  *
  * Target side (afl-compiler-rt.o.c):
  *   __afl_cov_map_size = cov
- *   __afl_map_size     = cov + MAP_SIZE_IJON_MAP + MAP_SIZE_IJON_BYTES
- *   __afl_set_map_size = cov + MAP_SIZE_IJON_MAP, start of the max slots
- *                        (__afl_ijon_bits), a persistent loop clears up to here
+ *   __afl_map_size     = cov * states + MAP_SIZE_IJON_MAP + MAP_SIZE_IJON_BYTES
+ *   __afl_set_map_size = cov * states + MAP_SIZE_IJON_MAP, start of the max
+ *                        slots (__afl_ijon_bits), a persistent loop clears up
+ *                        to here; IJON_SET / IJON_INC start at
+ *                        __afl_set_map_size - MAP_SIZE_IJON_MAP
  *
  * Fuzzer side: the forkserver reports __afl_map_size and
  * configure_ijon_runtime() subtracts MAP_SIZE_IJON_BYTES from it, so

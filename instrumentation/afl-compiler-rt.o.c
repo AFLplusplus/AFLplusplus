@@ -291,8 +291,9 @@ static u32 __afl_child_sync_off = 0;
 /* Lengths we mmap()ed for each shared region, so __afl_unmap_shm() can undo
    exactly what was done. A length of 0 means the region was not mmap()ed -
    either it was never attached, or it came in as a SysV segment that has to be
-   released with shmdt() instead. The trace_bits length can exceed
-   __afl_map_size because that map carries the child_sync word behind it. */
+   released with shmdt() instead. The trace_bits length is also set for a SysV
+   segment, to know when the map is too short. It can exceed __afl_map_size
+   because that map carries the child_sync word behind it. */
 static size_t __afl_shm_map_len = 0;
 static size_t __afl_cmp_map_len = 0;
 static size_t __afl_vp_map_len = 0;
@@ -880,7 +881,8 @@ static void send_forkserver_error(int error) {
    target reported, so a short object means the two disagree - and the map size
    negotiation in the forkserver handshake is what resolves that, by restarting
    the target against a big enough map. Until then, mapping what is really
-   there is what keeps the handshake itself alive. */
+   there is what keeps the handshake itself alive. A coverage map that is too
+   short is replaced by a private one in __afl_map_shm(). */
 
 static size_t __afl_shm_clamp_len(int fd, size_t len, const char *what) {
 
@@ -1384,9 +1386,24 @@ static void __afl_map_shm(void) {
          breakdown goes to stderr so the number on stdout stays parsable. */
       if (__afl_ijon_enabled) {
 
-        fprintf(stderr, "%u = coverage %u + ijon %u + ijon max %u\n",
-                __afl_map_size, __afl_cov_map_size, (u32)MAP_SIZE_IJON_MAP,
+        fprintf(stderr, "%u = coverage %u", __afl_map_size, __afl_cov_map_size);
+
+        if (__afl_ijon_state_max) {
+
+          fprintf(stderr, " * %u states", __afl_ijon_state_max + 1);
+
+        }
+
+        fprintf(stderr, " + ijon %u + ijon max %u", (u32)MAP_SIZE_IJON_MAP,
                 (u32)MAP_SIZE_IJON_BYTES);
+
+        if (__afl_bug_map_increased) {
+
+          fprintf(stderr, " + bug %u", (u32)MAP_SIZE_BUG_BYTES);
+
+        }
+
+        fprintf(stderr, "\n");
 
       }
 
@@ -1400,20 +1417,20 @@ static void __afl_map_shm(void) {
 
     }
 
-    if (__afl_final_loc > MAP_SIZE) {
+    if (__afl_map_size > MAP_SIZE) {
 
       char *ptr;
       u32   val = 0;
       if ((ptr = getenv("AFL_MAP_SIZE")) != NULL) { val = atoi(ptr); }
-      if (val < __afl_final_loc) {
+      if (val < __afl_map_size) {
 
-        if (__afl_final_loc > MAP_INITIAL_SIZE && !getenv("AFL_QUIET")) {
+        if (__afl_map_size > MAP_INITIAL_SIZE && !getenv("AFL_QUIET")) {
 
           fprintf(stderr,
                   "Warning: AFL++ tools might need to set AFL_MAP_SIZE to %u "
                   "to be able to run this instrumented program if this "
                   "crashes!\n",
-                  __afl_final_loc);
+                  __afl_map_size);
 
         }
 
@@ -1608,17 +1625,11 @@ static void __afl_map_shm(void) {
       u8 *old_ptr = __afl_area_ptr;
       __afl_area_ptr = __afl_area_ptr_dummy;
 
-      if (__afl_map_addr) {
-
-        __afl_release_fixed_map();
-
-      } else {
-
-        free(old_ptr);
-
-      }
+      if (!__afl_map_addr) { free(old_ptr); }
 
     }
+
+    __afl_release_fixed_map();
 
     /* The tool reserved the child_sync word past the coverage region, so the
        segment can be larger than __afl_map_size; map enough to reach it. */
@@ -1725,6 +1736,16 @@ static void __afl_map_shm(void) {
 
       attached_ptr = (u8 *)shmat(shm_id, (void *)__afl_map_addr, 0);
 
+      struct shmid_ds shm_stat;
+      memset(&shm_stat, 0, sizeof(shm_stat));
+
+      if (attached_ptr && attached_ptr != (void *)-1 &&
+          shmctl(shm_id, IPC_STAT, &shm_stat) == 0) {
+
+        __afl_shm_map_len = shm_stat.shm_segsz;
+
+      }
+
 #endif
 
     }
@@ -1740,6 +1761,39 @@ static void __afl_map_shm(void) {
 
       perror("attaching the coverage map");
       _exit(1);
+
+    }
+
+    if (unlikely(__afl_final_loc && __afl_shm_map_len &&
+                 __afl_map_size > __afl_shm_map_len)) {
+
+      if (__afl_debug) {
+
+        fprintf(stderr,
+                "DEBUG: shared map is %zu bytes, %u are needed - using a "
+                "private map until the tool knows the size\n",
+                __afl_shm_map_len, __afl_map_size);
+
+      }
+
+#ifndef USEMMAP
+      if (shmdt((void *)attached_ptr) != 0)
+#endif
+        munmap((void *)attached_ptr, __afl_shm_map_len);
+
+      __afl_shm_map_len = 0;
+#if defined(__linux__) || defined(__APPLE__)
+      __afl_child_sync_off = 0;
+#endif
+      attached_ptr = __afl_map_addr ? __afl_reserve_fixed_map(__afl_map_size)
+                                    : __afl_area_ptr_dummy;
+
+      if (!attached_ptr) {
+
+        send_forkserver_error(FS_ERROR_MAP_ADDR);
+        _exit(1);
+
+      }
 
     }
 
@@ -2068,7 +2122,8 @@ static void __afl_unmap_shm(void) {
 
   char *id_str = getenv(SHM_ENV_VAR);
 
-  /* A recorded length means the region was mmap()ed - from the inherited
+  /* A recorded length means that __afl_area_ptr_backup is the attached map. If
+     it is not a SysV attachment then it was mmap()ed - from the inherited
      descriptor or from shm_open() - and has to be unmapped exactly as it was
      mapped (that may include the trailing child_sync word past
      __afl_map_size). Without one it is a SysV attachment, if it is anything. */
@@ -2078,7 +2133,12 @@ static void __afl_unmap_shm(void) {
 
   if (__afl_shm_map_len) {
 
-    munmap((void *)old_ptr, __afl_shm_map_len);
+#ifndef USEMMAP
+    if (shmdt((void *)__afl_area_ptr_backup) != 0)
+#endif
+      munmap((void *)__afl_area_ptr_backup, __afl_shm_map_len);
+
+    __afl_area_ptr_backup = __afl_area_ptr_dummy;
     __afl_shm_map_len = 0;
     __afl_child_sync = NULL;
 
@@ -6190,7 +6250,12 @@ void ijon_max_until(uint32_t addr, u64 val, u64 limit) {
 
 void ijon_set(uint32_t loc_addr, uint32_t val) {
 
-  if (unlikely(!__afl_ijon_enabled)) return;
+  if (unlikely(!__afl_ijon_enabled || !__afl_ijon_map_increased ||
+               __afl_set_map_size < MAP_SIZE_IJON_MAP || !__afl_area_ptr)) {
+
+    return;
+
+  }
 
   // ORIGINAL IJON APPROACH: XOR location hash with value to create unique
   // coverage point This follows the original:
@@ -6198,13 +6263,18 @@ void ijon_set(uint32_t loc_addr, uint32_t val) {
   u32 combined_hash = loc_addr ^ val;
   u32 coverage_id = combined_hash % MAP_SIZE_IJON_MAP;
 
-  __afl_area_ptr[__afl_cov_map_size + coverage_id] = 1;
+  __afl_area_ptr[(__afl_set_map_size - MAP_SIZE_IJON_MAP) + coverage_id] = 1;
 
 }
 
 void ijon_inc(uint32_t loc_addr, uint32_t val) {
 
-  if (unlikely(!__afl_ijon_enabled)) return;
+  if (unlikely(!__afl_ijon_enabled || !__afl_ijon_map_increased ||
+               __afl_set_map_size < MAP_SIZE_IJON_MAP || !__afl_area_ptr)) {
+
+    return;
+
+  }
 
   // ORIGINAL IJON APPROACH: XOR location hash with value to create unique
   // coverage point This follows the original:
@@ -6215,7 +6285,7 @@ void ijon_inc(uint32_t loc_addr, uint32_t val) {
 
   // Memory-safe: Use actual available shared memory size
   // Use AFL's incremental coverage approach (same as __afl_trace)
-  __afl_area_ptr[__afl_cov_map_size + coverage_id] += 1;
+  __afl_area_ptr[(__afl_set_map_size - MAP_SIZE_IJON_MAP) + coverage_id] += 1;
 
 }
 

@@ -312,13 +312,14 @@ to look like new coverage. Because of this the numbers are different from a norm
 build:
 
 * `AFL_DUMP_MAP_SIZE` and `Target map size:` in the afl-fuzz output are the size of
-  all three parts. `AFL_DUMP_MAP_SIZE` also prints the individual sizes to stderr.
+  all three parts. This is the value to use for `AFL_MAP_SIZE`. `AFL_DUMP_MAP_SIZE`
+  also prints the individual sizes to stderr.
 * `total_edges` and `edges_found` in `fuzzer_stats` include the `IJON_SET` part.
 * `cov_edges_found` in `fuzzer_stats` are only the real edges. Use this to compare
   to a normal build.
 
-With `AFL_LLVM_IJON_STATE_MAX` the edges of all states are counted in
-`cov_edges_found`. To compare this to a different build, run both queues through
+With `AFL_LLVM_IJON_STATE_MAX=N` the coverage part is there `N + 1` times, once
+for each state, and the edges of all states are counted in `cov_edges_found`. To compare this to a different build, run both queues through
 the same coverage build.
 
 ### Limiting the queue size
@@ -398,7 +399,8 @@ Test environment: Ubuntu 20.04, 16 GB RAM, 8 cores
 
 ### Memory Layout
 
-This implementation uses a unified dynamic shared memory layout that works for all map sizes:
+This implementation uses a unified dynamic shared memory layout that works for all map sizes.
+With `AFL_LLVM_IJON_STATE_MAX=N`, `coverage_size` is the size of all `N + 1` coverage maps:
 
 ```
 Dynamic Shared Memory Layout (All Map Sizes):
