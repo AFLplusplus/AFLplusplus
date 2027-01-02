@@ -373,10 +373,83 @@ static inline u32 afl_futex_wait(afl_forkserver_t *fsrv, u32 timeout_ms,
       (((uint64_t)timeout_ms * 1000000ULL) * tb.denom) / tb.numer;
   #endif
 
+  #ifdef __linux__
+  if (fsrv->spin_us && fsrv->spin.skip) {
+
+    --fsrv->spin.skip;
+
+  } else if (fsrv->spin_us) {
+
+    /* Spin: a fast target is done before we could get to sleep. A wait
+       longer than AFL_SPIN_USEFUL_NS was not worth the spinning, even if it
+       ended in time: the target is slow, or it shares our core and ran only
+       when the scheduler took the core from us. After eight of those in a
+       row, sleep at once for the next 4096 runs. */
+    struct timespec now;
+    s64             spin_ns = (s64)fsrv->spin_us * 1000, waited = 0;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    s64 start = (s64)now.tv_sec * 1000000000LL + now.tv_nsec;
+
+    for (u32 i = 1;; ++i) {
+
+      /* The child may be done and asleep already: done with the mark. */
+      u32 v = __atomic_load_n(fsrv->child_sync, __ATOMIC_ACQUIRE) &
+              ~AFL_CHILD_WAITING;
+      if (v == AFL_CHILD_DONE || v == AFL_CHILD_EXITED) {
+
+        /* The time of the last look at the clock is of no use here: the
+           scheduler may have taken the core from us since. */
+        if (i >= 32) {
+
+          clock_gettime(CLOCK_MONOTONIC, &now);
+          waited = (s64)now.tv_sec * 1000000000LL + now.tv_nsec - start;
+
+        }
+
+        if (likely(waited <= AFL_SPIN_USEFUL_NS)) {
+
+          afl_spin_good(&fsrv->spin);
+
+        } else {
+
+          afl_spin_bad(&fsrv->spin);
+
+        }
+
+        return v;
+
+      }
+
+      afl_cpu_relax();
+
+      if (unlikely(!(i & 31))) {
+
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        waited = (s64)now.tv_sec * 1000000000LL + now.tv_nsec - start;
+        if (waited > spin_ns) {
+
+          afl_spin_bad(&fsrv->spin);
+          break;
+
+        }
+
+      }
+
+    }
+
+  }
+
+  #endif
+
   for (;;) {
 
     u32 fval = __atomic_load_n(fsrv->child_sync, __ATOMIC_ACQUIRE);
-    if (fval == AFL_CHILD_DONE || fval == AFL_CHILD_EXITED) { return fval; }
+    if ((fval & ~AFL_CHILD_WAITING) == AFL_CHILD_DONE ||
+        fval == AFL_CHILD_EXITED) {
+
+      return fval & ~AFL_CHILD_WAITING;
+
+    }
 
     // Fast path: check timeout & stop before sleeping
     if (fsrv->last_run_timed_out || unlikely(*stop_soon_p)) {
@@ -399,6 +472,22 @@ static inline u32 afl_futex_wait(afl_forkserver_t *fsrv, u32 timeout_ms,
 
     // Wait until the absolute deadline
   #ifdef __linux__
+    if (fsrv->spin_us && !(fval & AFL_CHILD_WAITING)) {
+
+      /* Tell the child that a wake is needed. If the word changed under us
+         it is most likely done: look again. */
+      if (!__atomic_compare_exchange_n(fsrv->child_sync, &fval,
+                                       fval | AFL_CHILD_WAITING, 0,
+                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+
+        continue;
+
+      }
+
+      fval |= AFL_CHILD_WAITING;
+
+    }
+
     int r = sys_futex(fsrv->child_sync, FUTEX_WAIT_BITSET, fval, &deadline,
                       NULL, FUTEX_BITSET_MATCH_ANY);
   #else
@@ -554,6 +643,16 @@ void afl_fsrv_init(afl_forkserver_t *fsrv) {
   /* The sync word is embedded in trace_bits; it is wired up in afl_fsrv_start
      once the offset is known (set by afl_shm_init via child_sync_offset). */
   if (!getenv("AFL_OLD_CHILD_SYNC")) { fsrv->use_futex = true; }
+  fsrv->spin_us = 0;
+  #ifdef __linux__
+  if (fsrv->use_futex && getenv("AFL_SPIN_SYNC")) {
+
+    fsrv->spin_us = (u32)strtoul(getenv("AFL_SPIN_SYNC"), NULL, 10);
+    if (fsrv->spin_us > AFL_SPIN_MAX_US) { fsrv->spin_us = AFL_SPIN_MAX_US; }
+
+  }
+
+  #endif
 
 #endif
 
@@ -606,6 +705,7 @@ void afl_fsrv_init_dup(afl_forkserver_t *fsrv_to, afl_forkserver_t *from) {
 
 #if defined(__linux__) || defined(__APPLE__)
   fsrv_to->use_futex = from->use_futex;
+  fsrv_to->spin_us = from->spin_us;
   fsrv_to->child_sync = NULL;
   /* The offset is wired by the caller after it assigns fsrv_to->trace_bits
      (it differs per shared map); child_sync itself is derived in
@@ -1287,6 +1387,36 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
      valid child_sync pointer for the wait loop in afl_fsrv_run_target. */
   afl_child_sync_setup(fsrv);
 
+  #ifdef __linux__
+  if (fsrv->spin_us) {
+
+    /* Spinning needs a core for us and one for the target. With one
+       core for both, which is what binding afl-fuzz to a core gives,
+       it would only keep the target from running. */
+    unsigned long cs[128] = {0};                              /* 8192 cores */
+    long          got = syscall(SYS_sched_getaffinity, 0, sizeof(cs), cs);
+    u32           cores = 0;
+
+    for (long k = 0; k * (long)sizeof(cs[0]) < got; ++k) {
+
+      cores += (u32)__builtin_popcountl(cs[k]);
+
+    }
+
+    if (got > 0 && cores < 2) {
+
+      WARNF(
+          "AFL_SPIN_SYNC needs two cores but afl-fuzz and the target "
+          "are bound to one, not spinning (set AFL_NO_AFFINITY=1 or "
+          "give both cores with taskset).");
+      fsrv->spin_us = 0;
+
+    }
+
+  }
+
+  #endif
+
 #endif
 
   fsrv->last_run_timed_out = 0;
@@ -1451,6 +1581,17 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
       char val[16];
       snprintf(val, sizeof(val), "%u", fsrv->child_sync_offset);
       setenv("AFL_CHILD_SYNC_SHM", val, 1);
+
+      if (fsrv->spin_us) {
+
+        snprintf(val, sizeof(val), "%u", fsrv->spin_us);
+        setenv("AFL_CHILD_SYNC_SPIN", val, 1);
+
+      } else {
+
+        unsetenv("AFL_CHILD_SYNC_SPIN");
+
+      }
 
     }
 
@@ -1671,6 +1812,20 @@ void afl_fsrv_start(afl_forkserver_t *fsrv, char **argv,
 
         fsrv->use_futex = false;
         fsrv->child_sync = NULL;
+
+      }
+
+      if (fsrv->spin_us && (!fsrv->use_futex || !(status & FS_NEW_OPT_SPIN))) {
+
+        if (fsrv->persistent_mode) {
+
+          WARNF(
+              "AFL_SPIN_SYNC is set but the target runtime does not spin, "
+              "recompile the target to use it.");
+
+        }
+
+        fsrv->spin_us = 0;
 
       }
 
@@ -2799,8 +2954,23 @@ fsrv_run_result_t __attribute__((hot)) afl_fsrv_run_target(
     if (unlikely(cur == AFL_CHILD_EXITED)) { goto futex_read_status; }
 
     // HOT PATH: persistent child is alive, signal it to run
-    __atomic_store_n(fsrv->child_sync, AFL_CHILD_RUN, __ATOMIC_RELEASE);
-    afl_sync_wake(fsrv->child_sync);
+    if (fsrv->spin_us) {
+
+      /* The child sleeps only if it marked the word. */
+      if (__atomic_exchange_n(fsrv->child_sync, AFL_CHILD_RUN,
+                              __ATOMIC_ACQ_REL) &
+          AFL_CHILD_WAITING) {
+
+        afl_sync_wake(fsrv->child_sync);
+
+      }
+
+    } else {
+
+      __atomic_store_n(fsrv->child_sync, AFL_CHILD_RUN, __ATOMIC_RELEASE);
+      afl_sync_wake(fsrv->child_sync);
+
+    }
 
     if (unlikely(fsrv->late_send)) {
 

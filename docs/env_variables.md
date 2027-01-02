@@ -1071,6 +1071,19 @@ checks or alter some of the more exotic semantics of the tool:
     afl-fuzz and the persistent target child. Setting `AFL_OLD_CHILD_SYNC`
     restores the old file descriptor based persistent synchronization behavior.
 
+  - `AFL_SPIN_SYNC=<microseconds>` makes afl-fuzz and a persistent mode
+    target wait in a busy loop for up to that many microseconds before they
+    sleep on the futex, and skip the wake system call when the other side is
+    not asleep. For a fast target this removes the system calls from every
+    execution. Linux only, and the target must be compiled with a runtime
+    that supports it, otherwise afl-fuzz warns and does not spin.
+    afl-fuzz and the target must be able to run at the same time: set
+    `AFL_NO_AFFINITY=1` or give afl-fuzz two CPUs with `taskset` (two
+    hyperthreads of one core are enough). Bound to a single CPU, which is
+    the default, afl-fuzz warns and does not spin. Do not run more instances
+    than you have cores with it, that is slower than without.
+    `100` is a good value, the maximum is 1000.
+
   - The following environment variables are only needed if you implemented
     your own forkserver or persistent mode, or if __AFL_LOOP or __AFL_INIT
     are in a shared library and not the main binary:
