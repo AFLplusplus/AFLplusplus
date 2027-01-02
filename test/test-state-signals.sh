@@ -665,6 +665,62 @@ expect_split() {
 expect_split two_modules "modules without IJON_STATE use the state"
 expect_split bits "autostate works with bitfields"
 
+cat > "${WORKDIR}/ijon_set_state.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+
+void ijon_set(uint32_t loc_addr, uint32_t val);
+void ijon_inc(uint32_t loc_addr, uint32_t val);
+
+int main(void) {
+
+  int c = getchar();
+
+  if (c == 'A') {
+
+    ijon_set(0x10001U, 0x10000U);
+    ijon_inc(0x10002U, 0x10000U);
+
+  }
+
+  return 0;
+
+}
+EOF
+
+(
+
+  export AFL_LLVM_IJON=1 AFL_LLVM_IJON_STATE_MAX=4
+  build ijon_set_state "${WORKDIR}/ijon_set_state.c"
+
+) || exit 1
+
+SET_TOTAL="$(AFL_DUMP_MAP_SIZE=1 "${WORKDIR}/ijon_set_state" 2>/dev/null)"
+SET_END=$(( ${SET_TOTAL:-0} - 4096 ))
+SET_BASE=$((SET_END - 65536))
+SET_COV=$((SET_BASE / 5))
+
+printf 'A' | "${ROOT_DIR}/afl-showmap" -q -o "${WORKDIR}/map_ijon_set" \
+  -- "${WORKDIR}/ijon_set_state" > /dev/null 2>&1
+
+STATE_DIRTY="$(awk -F: -v lo="${SET_COV}" -v hi="${SET_BASE}" \
+  '($1 + 0) >= lo && ($1 + 0) < hi { n++ } END { print n + 0 }' \
+  "${WORKDIR}/map_ijon_set")"
+SET_HITS="$(awk -F: -v lo="${SET_BASE}" -v hi="${SET_END}" \
+  '($1 + 0) >= lo && ($1 + 0) < hi { n++ } END { print n + 0 }' \
+  "${WORKDIR}/map_ijon_set")"
+
+if [ "${SET_TOTAL:-0}" -gt 69632 ] && [ "${SET_COV}" -gt 0 ] && \
+   [ "${STATE_DIRTY}" -eq 0 ] && [ "${SET_HITS}" -eq 2 ]; then
+
+  ok "IJON_SET/IJON_INC write to dedicated region with AFL_LLVM_IJON_STATE_MAX"
+
+else
+
+  fail "IJON_SET/IJON_INC region mismatch (total=${SET_TOTAL}, cov=${SET_COV}, base=${SET_BASE}, state_dirty=${STATE_DIRTY}, set_hits=${SET_HITS})"
+
+fi
+
 for mask in 0x38 0xc0; do
 
   if grep -q "mask ${mask}," "${WORKDIR}/bits.build"; then
