@@ -64,7 +64,10 @@ typedef uint128_t         u128;
  * region as coverage. parameter: none */
 #define FS_NEW_OPT_BUG_MAP 0x00000010        // parameter: none
 #define FS_NEW_OPT_VALUE_PROFILE 0x00000020  // parameter: none
-#define FS_NEW_OPT_AUTODICT 0x00000800       // autodictionary data
+/* Target spins on the sync word before it sleeps and marks the word with
+ * AFL_CHILD_WAITING when it does sleep (AFL_SPIN_SYNC). parameter: none */
+#define FS_NEW_OPT_SPIN 0x00000040
+#define FS_NEW_OPT_AUTODICT 0x00000800  // autodictionary data
 
 #if defined(__linux__) || defined(__APPLE__)
 /* Protocol phases for the futex-based forkserver handshake.
@@ -83,6 +86,64 @@ typedef enum {
 } afl_child_state_t;
 
 #endif                                            /* __linux__ || __APPLE__ */
+
+/* With AFL_SPIN_SYNC a side that gives up spinning ORs this bit into the
+   word before it sleeps. The other side then makes the wake syscall only
+   when the bit is set, so two sides that both spin make no syscall at all. */
+#define AFL_CHILD_WAITING 0x100u
+
+/* Longest spin, and the longest wait for which spinning pays: a sleep and
+   a wake cost a few microseconds, so a wait of hundreds of them gains
+   nothing from the spinning. */
+#define AFL_SPIN_MAX_US 1000u
+#define AFL_SPIN_USEFUL_NS 200000
+
+/* When spinning stops to pay. A wait that was not worth the spinning adds
+   64 to a score and a useful one takes 1 off. At 512, which is eight in a
+   row or more than one in 64 over time, the next 4096 waits sleep at once
+   and then spinning is tried again. If that trips again before 4096 waits
+   went well, the pause doubles, up to about a million waits: a target that
+   never gains from the spinning pays next to nothing for it. */
+typedef struct afl_spin_state {
+
+  u32 score;                                 /* see above                   */
+  u32 skip;                                  /* waits left not to spin for  */
+  u32 level;                                 /* pauses in a row             */
+  u32 since;                                 /* waits since the last pause  */
+
+} afl_spin_state_t;
+
+static inline void afl_spin_good(afl_spin_state_t *s) {
+
+  if (s->score) { --s->score; }
+  if (s->level && ++s->since >= 4096) { s->level = 0; }
+
+}
+
+static inline void afl_spin_bad(afl_spin_state_t *s) {
+
+  s->score += 64;
+
+  if (s->score >= 512) {
+
+    s->score = 0;
+    s->since = 0;
+    s->skip = 4096u << s->level;
+    if (s->level < 8) { ++s->level; }
+
+  }
+
+}
+
+static inline void afl_cpu_relax(void) {
+
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+
+}
 
 /* Reporting options */
 #define FS_OPT_ENABLED 0x80000001

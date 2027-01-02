@@ -516,6 +516,8 @@ static void usage(u8 *argv0, int more_help) {
       DYN_COLOR
 
       "AFL_OLD_CHILD_SYNC: use file descriptor persistent-mode synchronization\n"
+      "AFL_SPIN_SYNC: spin for that many microseconds before sleeping in the\n"
+      "               persistent-mode synchronization (needs a spare core)\n"
       "                    instead of the default shared memory + futex path\n"
       "                    (Linux only)\n"
       "AFL_PATH: path to AFL support binaries\n"

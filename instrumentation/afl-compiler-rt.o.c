@@ -93,6 +93,7 @@ __attribute__((weak)) void __sanitizer_symbolize_pc(void *, const char *fmt,
 
 #include <sys/mman.h>
 #ifdef __linux__
+  #include <time.h>
   #include <linux/futex.h>
   #include <sys/prctl.h>
   #include <sys/syscall.h>
@@ -287,6 +288,15 @@ u32 *__afl_child_sync = NULL;
 /* Byte offset of the child_sync word inside the trace_bits shared map (0 if
    none). */
 static u32 __afl_child_sync_off = 0;
+
+/* AFL_SPIN_SYNC of afl-fuzz in microseconds, 0: sleep at once. */
+static u32 __afl_sync_spin_us = 0;
+  #ifdef __linux__
+/* When not to spin. The forkserver puts this into a shared page, or every
+   new child would have to find out again. */
+static afl_spin_state_t  __afl_spin_local;
+static afl_spin_state_t *__afl_spin = &__afl_spin_local;
+  #endif
 #endif
 /* Lengths we mmap()ed for each shared region, so __afl_unmap_shm() can undo
    exactly what was done. A length of 0 means the region was not mmap()ed -
@@ -1324,6 +1334,16 @@ static void __afl_map_shm(void) {
     char *child_sync_off = getenv("AFL_CHILD_SYNC_SHM");
     __afl_child_sync_off =
         child_sync_off ? (u32)strtoul(child_sync_off, NULL, 10) : 0;
+  #ifdef __linux__
+    char *spin = getenv("AFL_CHILD_SYNC_SPIN");
+    __afl_sync_spin_us = spin ? (u32)strtoul(spin, NULL, 10) : 0;
+    if (__afl_sync_spin_us > AFL_SPIN_MAX_US) {
+
+      __afl_sync_spin_us = AFL_SPIN_MAX_US;
+
+    }
+
+  #endif
 
   }
 
@@ -2341,6 +2361,22 @@ static void __afl_start_forkserver(void) {
 
 #endif
     if (__afl_child_sync) { status |= FS_NEW_OPT_FUTEX; }
+#ifdef __linux__
+    if (__afl_child_sync && __afl_sync_spin_us) {
+
+      status |= FS_NEW_OPT_SPIN;
+      void *sp = mmap(NULL, sizeof(afl_spin_state_t), PROT_READ | PROT_WRITE,
+                      MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+      if (sp != MAP_FAILED) { __afl_spin = (afl_spin_state_t *)sp; }
+
+    } else {
+
+      __afl_sync_spin_us = 0;
+
+    }
+
+#endif
+
     if (__afl_bug_mode & AFL_BUG_MODE_DERIVE) {
 
       status |= FS_NEW_OPT_ALLOCSIZE_DERIVE;
@@ -2777,17 +2813,102 @@ int __afl_persistent_loop(unsigned int max_cnt) {
 
       }
 
-      afl_sync_wake(__afl_child_sync);
+      /* With AFL_SPIN_SYNC the fuzzer sleeps only if it marked the word. */
+      if (!__afl_sync_spin_us || (expected & AFL_CHILD_WAITING)) {
+
+        afl_sync_wake(__afl_child_sync);
+
+      }
 
       /* Wait until the fuzzer signals us to run the next test case.
          On Linux no timeout is needed: PR_SET_PDEATHSIG ensures the kernel
          delivers SIGKILL if the forkserver (our parent) dies. */
       u32 sync_val;
-      while ((sync_val = __atomic_load_n(__afl_child_sync, __ATOMIC_ACQUIRE)) ==
-             AFL_CHILD_DONE) {
 
   #ifdef __linux__
-        sys_futex(__afl_child_sync, FUTEX_WAIT, AFL_CHILD_DONE, NULL, NULL, 0);
+      if (__afl_sync_spin_us && __afl_spin->skip) {
+
+        --__afl_spin->skip;
+
+      } else if (__afl_sync_spin_us) {
+
+        /* Spin: the next test case is usually there within a microsecond.
+           A wait longer than AFL_SPIN_USEFUL_NS was not worth it, even if
+           it ended in time. After eight of those in a row, sleep at once
+           for 4096 runs. */
+        struct timespec now;
+        s64             spin_ns = (s64)__afl_sync_spin_us * 1000, waited = 0;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        s64 start = (s64)now.tv_sec * 1000000000LL + now.tv_nsec;
+
+        for (u32 i = 1;; ++i) {
+
+          if (__atomic_load_n(__afl_child_sync, __ATOMIC_ACQUIRE) !=
+              AFL_CHILD_DONE) {
+
+            if (i >= 32) {
+
+              clock_gettime(CLOCK_MONOTONIC, &now);
+              waited = (s64)now.tv_sec * 1000000000LL + now.tv_nsec - start;
+
+            }
+
+            if (likely(waited <= AFL_SPIN_USEFUL_NS)) {
+
+              afl_spin_good(__afl_spin);
+
+            } else {
+
+              afl_spin_bad(__afl_spin);
+
+            }
+
+            break;
+
+          }
+
+          afl_cpu_relax();
+
+          if (unlikely(!(i & 31))) {
+
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            waited = (s64)now.tv_sec * 1000000000LL + now.tv_nsec - start;
+            if (waited > spin_ns) {
+
+              afl_spin_bad(__afl_spin);
+              break;
+
+            }
+
+          }
+
+        }
+
+      }
+
+  #endif
+
+      while (((sync_val = __atomic_load_n(__afl_child_sync, __ATOMIC_ACQUIRE)) &
+              ~AFL_CHILD_WAITING) == AFL_CHILD_DONE) {
+
+  #ifdef __linux__
+        if (__afl_sync_spin_us && sync_val == AFL_CHILD_DONE) {
+
+          /* Tell the fuzzer that a wake is needed. */
+          if (!__atomic_compare_exchange_n(__afl_child_sync, &sync_val,
+                                           AFL_CHILD_DONE | AFL_CHILD_WAITING,
+                                           0, __ATOMIC_ACQ_REL,
+                                           __ATOMIC_ACQUIRE)) {
+
+            continue;
+
+          }
+
+          sync_val = AFL_CHILD_DONE | AFL_CHILD_WAITING;
+
+        }
+
+        sys_futex(__afl_child_sync, FUTEX_WAIT, sync_val, NULL, NULL, 0);
   #else
         int r = os_sync_wait_on_address_with_timeout(
             __afl_child_sync, (uint64_t)AFL_CHILD_DONE, sizeof(u32),

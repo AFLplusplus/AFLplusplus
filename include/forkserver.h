@@ -154,10 +154,12 @@ typedef struct afl_forkserver {
 
   bool support_shmem_fuzz;              /* set by afl-fuzz                  */
 
-  bool use_futex;                       /* usage of futex implementation    */
-  bool qemu_bridge;
-  u32 *child_sync;                      /* shared word: fuzzer↔child sync   */
-  u32  child_sync_offset;        /* byte offset of child_sync in trace_bits */
+  bool             use_futex;           /* usage of futex implementation    */
+  u32              spin_us;    /* AFL_SPIN_SYNC: spin this long, then sleep */
+  afl_spin_state_t spin;       /* ... and when not to                       */
+  bool             qemu_bridge;
+  u32             *child_sync;          /* shared word: fuzzer↔child sync   */
+  u32 child_sync_offset;         /* byte offset of child_sync in trace_bits */
 
   bool use_ijon;                        /* use IJON tracking feature        */
   bool use_value_profile;               /* target has L1 VP runtime support */
