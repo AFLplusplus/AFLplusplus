@@ -104,6 +104,8 @@ for line in fmt.split("\n"):
 def custom_format(filename):
     p = subprocess.Popen([CLANG_FORMAT_BIN, filename], stdout=subprocess.PIPE)
     src, _ = p.communicate()
+    if p.returncode != 0:
+        sys.exit(p.returncode if p.returncode > 0 else 1)
     src = str(src, "utf-8")
 
     in_define = False
